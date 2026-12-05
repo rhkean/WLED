@@ -297,7 +297,8 @@ void BLEUsermod::onBleSubscribe(Channel ch, bool notify, uint16_t connHandle) {
   peerHandle = connHandle;
   linkActive = true;
   subscribed[ch] = notify;
-  if (ch == CH_STATE && notify) stateRequested = true;  // like /ws: the current state right away
+  // No state push on subscribe: Chrome on ChromeOS lost notifications sent before its subscribe call
+  // had finished (2026-12-05). The phone writes {"v":true} after subscribing instead.
 }
 
 void BLEUsermod::resetLink() {
@@ -428,14 +429,15 @@ void BLEUsermod::startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&
   m.lastProgress = millis();
 }
 
-// Sends up to CHUNKS_PER_LOOP chunks, taking turns between State and Request so a long answer
-// doesn't hold up state pushes. NimBLE refuses a chunk when its buffers are full; it is retried next loop.
+// Sends one chunk per BLE_CHUNK_INTERVAL_MS (or up to CHUNKS_PER_LOOP per loop when that is 0), taking turns
+// between State and Request so a long answer doesn't hold up state pushes. Chunks are at most
+// BLE_MAX_CHUNK_LEN bytes. NimBLE refuses a chunk when its buffers are full; it is retried next loop.
 void BLEUsermod::sendChunks() {
   uint16_t handle = peerHandle;
   uint16_t mtu = static_cast<NimBLEServer*>(pServer)->getPeerMTU(handle);
   if (mtu < ble_proto::MTU_DEFAULT) mtu = ble_proto::MTU_DEFAULT;
   if (mtu > ble_proto::MTU_MAX) mtu = ble_proto::MTU_MAX;
-  size_t maxChunk = mtu - ble_proto::ATT_NOTIFY_OVERHEAD;
+  size_t maxChunk = std::min<size_t>(mtu - ble_proto::ATT_NOTIFY_OVERHEAD, BLE_MAX_CHUNK_LEN);
 
   uint32_t now = millis();
   for (uint8_t ch = 0; ch < CH_COUNT; ch++) {
@@ -446,13 +448,17 @@ void BLEUsermod::sendChunks() {
     }
   }
 
-  uint8_t budget = CHUNKS_PER_LOOP;
+  if (BLE_CHUNK_INTERVAL_MS && now - lastChunkAt < BLE_CHUNK_INTERVAL_MS) return;
+  uint8_t budget = BLE_CHUNK_INTERVAL_MS ? 1 : CHUNKS_PER_LOOP;
   while (budget) {
     bool any = false;
-    for (uint8_t ch = 0; ch < CH_COUNT && budget; ch++) {
+    uint8_t start = nextChannel;
+    for (uint8_t i = 0; i < CH_COUNT && budget; i++) {
+      uint8_t ch = (start + i) % CH_COUNT;
       if (!tx[ch].active) continue;
       any = true;
       if (!sendNextChunk(static_cast<Channel>(ch), handle, maxChunk)) return;  // out of buffers
+      nextChannel = (ch + 1) % CH_COUNT;  // the other characteristic goes first next time
       budget--;
     }
     if (!any) return;
@@ -483,6 +489,7 @@ bool BLEUsermod::sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk) {
   m.headerSent = true;
   m.sent += n;
   m.lastProgress = millis();
+  lastChunkAt = m.lastProgress;
   if (flags & ble_proto::FLAG_LAST) m = TxMessage();  // done; frees the body
   return true;
 }
@@ -518,7 +525,7 @@ void BLEUsermod::setPairingMode(bool enable) {
 /*
  * enforceBondedOnly() - Called from loop() about once a second
  * onAuthenticationComplete() already rejects failed or unbonded pairings; this catches phones
- * that never respond to the security request. The timeout is paused while pairing mode is on.
+ * that connect but never encrypt. The timeout is paused while pairing mode is on.
  */
 void BLEUsermod::enforceBondedOnly() {
   if (pServer == nullptr) return;

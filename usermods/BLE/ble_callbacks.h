@@ -26,6 +26,12 @@ namespace ble_usermod_detail {
   inline const volatile bool* pairingModeFlag = nullptr;  // BLEUsermod::pairingMode, set in initBLE()
 
   inline int gapHandler(ble_gap_event* event, void* arg) {
+    // Why pairing/encryption failed (NimBLE ble_hs.h): 0 = OK; 0x4xx = the board rejected it, 0x5xx = the phone did
+    // (xx = SMP reason: 03 auth requirements, 05 pairing not supported, 08 unspecified, 09 repeated attempts);
+    // 0x206 = key missing (the phone has an old bond the board doesn't); 13 = timeout
+    if (event->type == BLE_GAP_EVENT_ENC_CHANGE) {
+      DEBUG_PRINTF_P(PSTR("BLE: encryption change, status 0x%03X\n"), event->enc_change.status);
+    }
     if (event->type == BLE_GAP_EVENT_REPEAT_PAIRING && !(pairingModeFlag && *pairingModeFlag)) {
       DEBUG_PRINTLN(F("BLE: Bonded phone tried to re-pair outside pairing mode - refused, bond kept"));
       return BLE_GAP_REPEAT_PAIRING_IGNORE;  // pairing fails; the existing bond is untouched
@@ -49,10 +55,11 @@ class BLEUsermodServerCallbacks : public NimBLEServerCallbacks {
       }
       // Route this connection's GAP events through the usermod handler (repeat-pairing policy)
       ble_gap_set_event_cb(connInfo.getConnHandle(), ble_usermod_detail::gapHandler, pServer);
-      // Ask the phone to encrypt right away. A bonded phone does so silently with its stored keys;
-      // anything else has to pair, which only produces a bond while pairing mode is on.
-      // Phones that ignore the request are dropped by BLEUsermod::enforceBondedOnly() after AUTH_TIMEOUT_MS.
-      NimBLEDevice::startSecurity(connInfo.getConnHandle());
+      // No security request here: the phone starts pairing/encryption itself when it writes or subscribes,
+      // because both need an encrypted link. ChromeOS refused pairing started by the board with
+      // "Repeated Attempts" (status 0x509, 2026-12-05). A bonded phone encrypts with its stored keys;
+      // a new pairing only produces a bond while pairing mode is on. Links that never encrypt are
+      // dropped by BLEUsermod::enforceBondedOnly() after AUTH_TIMEOUT_MS (paused in pairing mode).
     }
 
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
@@ -105,7 +112,7 @@ class BLEUsermodCharCallbacks : public NimBLECharacteristicCallbacks {
       um->onBleWrite(ch, value.data(), value.size(), connInfo.getConnHandle());
     }
 
-    // Also called when a bonded phone reconnects and NimBLE restores its subscriptions
+    // Also called when a bonded phone reconnects and NimBLE restores its subscriptions (no state push either way)
     void onSubscribe(NimBLECharacteristic* pChr, NimBLEConnInfo& connInfo, uint16_t subValue) override {
       um->onBleSubscribe(ch, subValue & 1, connInfo.getConnHandle());  // bit 0 = notifications
     }

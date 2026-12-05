@@ -111,12 +111,24 @@ class BLEUsermod : public Usermod {
     };
     TxMessage tx[CH_COUNT];
     static const uint8_t CHUNKS_PER_LOOP = 4;          // NimBLE refuses more when its buffers are full; retried next loop
+    // Pause between chunks. Chrome on ChromeOS lost all but the last chunk of a back-to-back burst
+    // (2026-12-05), so chunks are spaced out by default; 0 = send CHUNKS_PER_LOOP per loop without pausing.
+    #ifndef BLE_CHUNK_INTERVAL_MS
+      #define BLE_CHUNK_INTERVAL_MS 20
+    #endif
+    uint32_t lastChunkAt = 0;
+    uint8_t nextChannel = 0;  // round-robin between State and Request
+    // Largest notification sent, whatever MTU is negotiated. A Chromebook (MTU 517) lost 485- and 514-byte
+    // notifications but received 29-byte ones (2026-12-05). 244 = one radio packet with data length extension.
+    #ifndef BLE_MAX_CHUNK_LEN
+      #define BLE_MAX_CHUNK_LEN 244
+    #endif
     static const uint32_t TX_STALL_TIMEOUT_MS = 5000;  // drop a message that can't be sent for this long
 
     // State pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
     unsigned long seenInterfaceUpdate = 0;
     bool stateDirty = false;              // changed since the last push
-    volatile bool stateRequested = false; // send now: on subscribe, or {"v":true}
+    bool stateRequested = false;          // send now: after {"v":true}
     uint16_t stateErrorStatus = 0;        // error to report on State before the next push (0 = none)
     // AI: end
 

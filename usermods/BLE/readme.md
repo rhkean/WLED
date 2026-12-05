@@ -38,7 +38,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 2. Android: request MTU 517 (iOS negotiates by itself).
 3. Subscribe to **State** and **Request** (subscribing needs an encrypted link).
 4. Write `GET /json/info` to Request. `info.mac` is the device's Wi-Fi MAC (not its BLE address).
-5. The State subscription delivers the current state, and a new one after every change.
+5. Write `{"v":true}` to State: the current state comes back, and a new one after every change.
 6. Write state patches (`{"on":true}`, `{"bri":128}`) to State.
 
 ## Configuration
@@ -64,8 +64,7 @@ Works like WLED's `/ws`, carrying `/json/state` only.
   - a patch, applied like `POST /json/state`: `{"on":false}`, `{"bri":128}`, `{"ps":3}`, `{"seg":[{"fx":9}]}`, …
   - `{"v":true}` alone: send the current state now. A patch that includes `"v":true` also gets the state at once.
 - **Notify** the current state:
-  - when the phone subscribes (also when a bonded phone reconnects);
-  - after `"v"`;
+  - after `"v"` (write `{"v":true}` right after subscribing; there is no push on subscribe);
   - whenever WLED updates its `/ws` clients (any change from any source, at most once a second).
 - Errors: status 400 (invalid JSON) or 503 (busy; send again).
 
@@ -82,7 +81,7 @@ Works like WLED's `/ws`, carrying `/json/state` only.
 Errors: 404 (unknown path), 405 (method other than `GET`), 400 (malformed line), 503 (busy). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
 
 ### Message framing
-Every answer or push is one message, sent as one or more notifications (chunks). A notification is at most MTU − 3 bytes (longer ones would be truncated), so the board splits it:
+Every answer or push is one message, sent as one or more notifications (chunks). A notification is at most 244 bytes, or MTU − 3 if the MTU is smaller (longer ones are truncated, and some phones and computers lose large ones), so the board splits it:
 
 ```
 first chunk:  [flags][status u16 LE][body length u32 LE][body ...]
