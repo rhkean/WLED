@@ -1,9 +1,11 @@
 #include "wled.h"
 #include "usermod_ble.h"
 #include "ble_callbacks.h"
+#include "ble_characteristics.h"
 #include <NimBLEDevice.h>
 #include <NimBLEServer.h>
 #include <NimBLEService.h>
+#include <NimBLECharacteristic.h>
 
 // String constants (saved in PROGMEM to reduce RAM usage)
 const char BLEUsermod::_name[] PROGMEM = "BLE";
@@ -40,18 +42,14 @@ void BLEUsermod::loop() {
   // Don't block the main loop - keep this quick
   if (strip.isUpdating()) return;
 
-  // AI: below section - skeleton for pairing timeout and state updates
-
   // Check pairing mode timeout
   if (pairingMode && (millis() - pairingModeStartTime) > (PAIRING_TIMEOUT_SEC * 1000)) {
     DEBUG_PRINTLN(F("BLE Usermod: pairing mode timeout, re-locking"));
     setPairingMode(false);
   }
 
-  // TODO: Update characteristics if LED state changed (Task 4+)
-  // updateCharacteristics();
-
-  // AI: end
+  // Update characteristics if LED state changed (Task 4)
+  updateCharacteristics();
 }
 
 /*
@@ -181,6 +179,32 @@ void BLEUsermod::initBLE() {
   DEBUG_PRINT(F("  UUID: "));
   DEBUG_PRINTLN(BLE_SERVICE_UUID_STR);
 
+  // AI: below section - Create read-only state characteristics (Task 4)
+
+  // Power characteristic (0xA001) - read-only, 1 byte
+  NimBLEUUID powerUUID(BLE_CHAR_POWER_UUID_STR);
+  pCharPower = pSvc->createCharacteristic(powerUUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  NimBLECharacteristic* pPower = static_cast<NimBLECharacteristic*>(pCharPower);
+  pPower->setValue((uint8_t)0);  // Initialize to off
+  DEBUG_PRINTLN(F("BLE: Power characteristic created"));
+
+  // Brightness characteristic (0xA002) - read-only, 1 byte
+  NimBLEUUID brightnessUUID(BLE_CHAR_BRIGHTNESS_UUID_STR);
+  pCharBrightness = pSvc->createCharacteristic(brightnessUUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  NimBLECharacteristic* pBrightness = static_cast<NimBLECharacteristic*>(pCharBrightness);
+  pBrightness->setValue((uint8_t)255);  // Initialize to max
+  DEBUG_PRINTLN(F("BLE: Brightness characteristic created"));
+
+  // Color characteristic (0xA003) - read-only, 3 bytes (RGB)
+  NimBLEUUID colorUUID(BLE_CHAR_COLOR_UUID_STR);
+  pCharColor = pSvc->createCharacteristic(colorUUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  NimBLECharacteristic* pColor = static_cast<NimBLECharacteristic*>(pCharColor);
+  uint8_t colorInit[3] = {255, 255, 255};  // Initialize to white
+  pColor->setValue(colorInit, 3);
+  DEBUG_PRINTLN(F("BLE: Color characteristic created"));
+
+  // AI: end
+
   // Start the service
   pSvc->start();
   DEBUG_PRINTLN(F("BLE Usermod: Service started"));
@@ -224,14 +248,55 @@ void BLEUsermod::deinitBLE() {
 }
 // AI: end
 
-/*
- * updateCharacteristics() - Read LED state and push to BLE clients
- * TODO: Implement in Task 4+
- */
+// AI: below section - Notify BLE clients of state changes (Task 4)
 void BLEUsermod::updateCharacteristics() {
-  // TODO: Serialize LED state and update all characteristics
-  // This will be implemented in Tasks 4-12
+  if (!enabled || !initDone || pServer == nullptr) return;
+
+  // Check power state
+  bool currentPower = (bri > 0);
+  if (currentPower != lastPower) {
+    lastPower = currentPower;
+    if (pCharPower != nullptr) {
+      NimBLECharacteristic* pChar = static_cast<NimBLECharacteristic*>(pCharPower);
+      uint8_t val = currentPower ? 0x01 : 0x00;
+      pChar->setValue(&val, 1);
+      pChar->notify();
+      DEBUG_PRINT(F("BLE: Notified Power: "));
+      DEBUG_PRINTLN(currentPower);
+    }
+  }
+
+  // Check brightness
+  uint8_t currentBrightness = strip.getBrightness();
+  if (currentBrightness != lastBrightness) {
+    lastBrightness = currentBrightness;
+    if (pCharBrightness != nullptr) {
+      NimBLECharacteristic* pChar = static_cast<NimBLECharacteristic*>(pCharBrightness);
+      pChar->setValue(&currentBrightness, 1);
+      pChar->notify();
+      DEBUG_PRINT(F("BLE: Notified Brightness: "));
+      DEBUG_PRINTLN(currentBrightness);
+    }
+  }
+
+  // Check color
+  uint32_t currentColor = strip.getMainSegment().colors[0];
+  if (currentColor != lastColor) {
+    lastColor = currentColor;
+    if (pCharColor != nullptr) {
+      NimBLECharacteristic* pChar = static_cast<NimBLECharacteristic*>(pCharColor);
+      uint8_t colorBytes[3] = {
+        (uint8_t)((currentColor >> 16) & 0xFF),  // Red
+        (uint8_t)((currentColor >> 8) & 0xFF),   // Green
+        (uint8_t)(currentColor & 0xFF)           // Blue
+      };
+      pChar->setValue(colorBytes, 3);
+      pChar->notify();
+      DEBUG_PRINTLN(F("BLE: Notified Color"));
+    }
+  }
 }
+// AI: end
 
 /*
  * setPairingMode() - Enable/disable pairing mode

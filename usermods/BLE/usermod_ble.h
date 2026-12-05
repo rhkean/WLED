@@ -76,6 +76,16 @@ class BLEUsermod : public Usermod {
     void* pServer = nullptr;
     void* pService = nullptr;
 
+    // Characteristic pointers for state notifications
+    void* pCharPower = nullptr;
+    void* pCharBrightness = nullptr;
+    void* pCharColor = nullptr;
+
+    // Last notified state (to avoid redundant notifications)
+    bool lastPower = false;
+    uint8_t lastBrightness = 0;
+    uint32_t lastColor = 0;
+
     // String constants for config
     static const char _name[];
     static const char _enabled[];
