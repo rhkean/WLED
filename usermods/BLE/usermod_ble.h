@@ -111,10 +111,11 @@ class BLEUsermod : public Usermod {
     };
     TxMessage tx[CH_COUNT];
     static const uint8_t CHUNKS_PER_LOOP = 4;          // NimBLE refuses more when its buffers are full; retried next loop
-    // Pause between chunks. Chrome on ChromeOS lost all but the last chunk of a back-to-back burst
-    // (2026-12-05), so chunks are spaced out by default; 0 = send CHUNKS_PER_LOOP per loop without pausing.
+    // Optional pause between chunks (ms); 0 = no pause, up to CHUNKS_PER_LOOP chunks per loop.
+    // Not needed with a Chromebook once chunks were capped at BLE_MAX_CHUNK_LEN (tested 2026-12-05);
+    // kept as a build option in case a phone loses chunks sent back-to-back.
     #ifndef BLE_CHUNK_INTERVAL_MS
-      #define BLE_CHUNK_INTERVAL_MS 20
+      #define BLE_CHUNK_INTERVAL_MS 0
     #endif
     uint32_t lastChunkAt = 0;
     uint8_t nextChannel = 0;  // round-robin between State and Request
