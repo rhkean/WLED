@@ -2,7 +2,37 @@
 #ifndef BLE_CHARACTERISTICS_H
 #define BLE_CHARACTERISTICS_H
 
-// Characteristics are created in usermod_ble.cpp
-// No special callbacks needed - values updated in loop() via updateCharacteristics()
+#include <stddef.h>
+#include <stdint.h>
+
+// AI: below section - message framing shared by the State and Request characteristics (see readme "Protocol")
+//
+// Every answer or push from the board is one message, sent as one or more notifications ("chunks"):
+//   chunk       = flags (1 byte) + data
+//   first chunk = flags + status (uint16, little-endian) + body length (uint32, little-endian) + start of body
+// A notification can't be longer than the connection's MTU - 3 (NimBLE silently truncates longer ones),
+// so the body is split across as many chunks as needed. The phone collects data until a chunk has
+// FLAG_LAST, then parses the body (UTF-8 JSON for every route so far). A chunk with FLAG_FIRST always
+// starts a new message: the phone drops any unfinished one.
+namespace ble_proto {
+  constexpr uint8_t FLAG_FIRST = 0x80;  // first chunk of a message (carries the header)
+  constexpr uint8_t FLAG_LAST  = 0x40;  // last chunk of a message (both flags set: single-chunk message)
+
+  constexpr size_t FLAGS_LEN  = 1;
+  constexpr size_t HEADER_LEN = 6;      // status (2) + body length (4)
+
+  constexpr uint16_t ATT_NOTIFY_OVERHEAD = 3;    // opcode + attribute handle in every notification
+  constexpr uint16_t MTU_DEFAULT         = 23;   // Bluetooth minimum, used until the phone negotiates more
+  constexpr uint16_t MTU_MAX             = 527;  // NimBLE's BLE_ATT_MTU_MAX
+  constexpr uint16_t MTU_PREFERRED       = 517;  // what the board offers (Android's maximum request)
+
+  // HTTP-style status codes in the message header
+  constexpr uint16_t STATUS_OK                 = 200;
+  constexpr uint16_t STATUS_BAD_REQUEST        = 400;  // unparseable request line or State JSON
+  constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
+  constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // known path, method other than GET
+  constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too many queued writes; retry
+}
+// AI: end
 
 #endif // BLE_CHARACTERISTICS_H

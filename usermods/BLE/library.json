@@ -6,9 +6,10 @@
   "author": "RHKean",
   "license": "EUPL-1.2",
   "build": {
-    "libArchive": false
+    "libArchive": false,
+    "extraScript": "setup_ble.py"
   },
   "dependencies": {
-    "h2zero/NimBLE-Arduino": "^1.4.0"
+    "h2zero/NimBLE-Arduino": "^2.6.0"
   }
 }

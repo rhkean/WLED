@@ -3,21 +3,41 @@
 #define USERMOD_BLE_H
 
 #include "wled.h"
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
 
 /*
  * BLE Usermod - Secure Bluetooth Low Energy control with NimBLE
  * Features:
  *  - Encrypted bonded/paired devices only
  *  - Pairing mode enabled via button0 double-click (30 sec timeout)
- *  - BLE characteristics mirror HTTP endpoints
- *  - Real-time LED state synchronization
+ *  - Two characteristics carry the same JSON as the HTTP API:
+ *      State   (…4B04): write a state patch like POST /json/state; notifies the state on every change, like /ws
+ *      Request (…4B05): write "GET <path>"; the answer comes back as notifications (/json/info, /json/state, /json/si)
+ *  - Answers longer than one notification are split into chunks (ble_characteristics.h)
  *
  * Service UUID (128-bit):
  *   47c08578-33a2-490b-b15c-2917f9874268
  *
- * Characteristics use 16-bit UUIDs expanded to 128-bit:
- *   Pattern: 47c08578-33a2-490b-b15c-2917f987XXXX
+ * Characteristic UUIDs replace the last 4 hex digits of the service UUID:
+ *   Pattern: 47c08578-33a2-490b-b15c-2917f987XXXX (State = 4B04, Request = 4B05)
+ *
+ * Security (always on): a phone must pair, during the 30 s window opened by double-clicking button 0,
+ * before it can write or subscribe. Every link is encrypted; unbonded links are dropped.
+ * There is no open-access build: in BLE, pairing and encryption are the same mechanism.
  */
+
+// ============================================================================
+// Security - pairing type
+// ============================================================================
+
+// Default: LE Secure Connections only. setup_ble.py (this usermod's library.json extraScript) applies
+// MYNEWT_VAL_BLE_SM_LEGACY=0 to the NimBLE library's build; a define here can't reach NimBLE's own
+// sources (tested 2026-12-05: the ble_sm_lgcy code stayed in the firmware).
+// To also accept older (legacy) pairing, add -D BLE_ALLOW_LEGACY_PAIRING to the env's build_flags.
+// Secure Connections is still used whenever the phone supports it.
 
 // ============================================================================
 // UUID Definitions
@@ -26,35 +46,9 @@
 // Service UUID (128-bit)
 #define BLE_SERVICE_UUID_STR "47c08578-33a2-490b-b15c-2917f9874268"
 
-// Characteristic UUIDs (128-bit format with 16-bit code in last 4 digits)
-// State/Control Characteristics (0xA0XX)
-#define BLE_CHAR_POWER_UUID_STR      "47c08578-33a2-490b-b15c-2917f9874A01"
-#define BLE_CHAR_BRIGHTNESS_UUID_STR "47c08578-33a2-490b-b15c-2917f9874A02"
-#define BLE_CHAR_COLOR_UUID_STR      "47c08578-33a2-490b-b15c-2917f9874A03"
-#define BLE_CHAR_EFFECT_UUID_STR     "47c08578-33a2-490b-b15c-2917f9874A04"
-#define BLE_CHAR_SPEED_UUID_STR      "47c08578-33a2-490b-b15c-2917f9874A05"
-#define BLE_CHAR_INTENSITY_UUID_STR  "47c08578-33a2-490b-b15c-2917f9874A06"
-#define BLE_CHAR_PALETTE_UUID_STR    "47c08578-33a2-490b-b15c-2917f9874A07"
-
-// Config/Data Characteristics (0xB0XX)
-#define BLE_CHAR_SEGMENTS_UUID_STR   "47c08578-33a2-490b-b15c-2917f9874B01"
-#define BLE_CHAR_PRESETS_UUID_STR    "47c08578-33a2-490b-b15c-2917f9874B02"
-#define BLE_CHAR_CONFIG_UUID_STR     "47c08578-33a2-490b-b15c-2917f9874B03"
-
-// Info Characteristics (0xC0XX, Read-Only)
-#define BLE_CHAR_VERSION_UUID_STR    "47c08578-33a2-490b-b15c-2917f9874C01"
-#define BLE_CHAR_UPTIME_UUID_STR     "47c08578-33a2-490b-b15c-2917f9874C02"
-#define BLE_CHAR_FREEHEAP_UUID_STR   "47c08578-33a2-490b-b15c-2917f9874C03"
-#define BLE_CHAR_LEDCOUNT_UUID_STR   "47c08578-33a2-490b-b15c-2917f9874C04"
-#define BLE_CHAR_MAXSEG_UUID_STR     "47c08578-33a2-490b-b15c-2917f9874C05"
-#define BLE_CHAR_SEGCOUNT_UUID_STR   "47c08578-33a2-490b-b15c-2917f9874C06"
-#define BLE_CHAR_EFFECTLIST_UUID_STR "47c08578-33a2-490b-b15c-2917f9874C07"
-
-// Control Characteristics (0xD0XX, Write-Only / Trigger)
-#define BLE_CHAR_PRESETSAVE_UUID_STR   "47c08578-33a2-490b-b15c-2917f9874D01"
-#define BLE_CHAR_PRESETLOAD_UUID_STR   "47c08578-33a2-490b-b15c-2917f9874D02"
-#define BLE_CHAR_REBOOT_UUID_STR       "47c08578-33a2-490b-b15c-2917f9874D03"
-#define BLE_CHAR_RESETCONFIG_UUID_STR  "47c08578-33a2-490b-b15c-2917f9874D04"
+// Characteristic UUIDs: the service UUID with the last 4 hex digits replaced
+#define BLE_CHAR_STATE_UUID_STR      "47c08578-33a2-490b-b15c-2917f9874B04"  // write + notify
+#define BLE_CHAR_REQUEST_UUID_STR    "47c08578-33a2-490b-b15c-2917f9874B05"  // write + notify
 
 // ============================================================================
 // Usermod Class
@@ -63,28 +57,68 @@
 class BLEUsermod : public Usermod {
 
   private:
-    bool enabled = false;
+    bool enabled = true;   // on by default: custom_usermods already decides whether BLE is built in
     bool initDone = false;
 
     // Pairing mode state
-    bool pairingMode = false;
+    volatile bool pairingMode = false;  // also read from the NimBLE host task (ble_callbacks.h)
     uint32_t pairingModeStartTime = 0;
     static const uint32_t PAIRING_TIMEOUT_SEC = 30;  // Auto-disable pairing after 30 seconds
+
+    // AI: below section - bonded-only enforcement (security #3/#4)
+    // A connection must be encrypted with a bond within this time, or it is dropped.
+    // The clock is paused while pairing mode is on, so a pairing dialog on the phone can wait for the user.
+    static const uint32_t AUTH_TIMEOUT_MS = 10000;
+    static const uint32_t AUTH_CHECK_INTERVAL_MS = 1000;
+    static const uint8_t MAX_TRACKED_CONNS = 1;  // one phone at a time (onConnect drops a second connection)
+    struct PendingConn { uint16_t handle; uint32_t since; bool used; };
+    PendingConn pendingConns[MAX_TRACKED_CONNS] = {};
+    uint32_t lastAuthCheck = 0;
+    // AI: end
 
     // NimBLE server and service pointers (will be initialized in setup())
     // Declared as void* to avoid exposing NimBLE headers at compile time
     void* pServer = nullptr;
     void* pService = nullptr;
 
-    // Characteristic pointers for state notifications
-    void* pCharPower = nullptr;
-    void* pCharBrightness = nullptr;
-    void* pCharColor = nullptr;
+  public:
+    enum Channel : uint8_t { CH_STATE = 0, CH_REQUEST = 1, CH_COUNT = 2 };
 
-    // Last notified state (to avoid redundant notifications)
-    bool lastPower = false;
-    uint8_t lastBrightness = 0;
-    uint32_t lastColor = 0;
+  private:
+    // AI: below section - State + Request characteristics (Task 15)
+    void* pChar[CH_COUNT] = {};  // NimBLECharacteristic*
+
+    // Filled from the NimBLE host task (onBleWrite/onBleSubscribe), emptied by loop()
+    std::mutex inboxMutex;
+    std::deque<std::string> stateInbox;     // State patches, oldest first
+    std::string requestInbox;               // newest request not yet handled
+    bool requestWaiting = false;
+    bool stateInboxOverflow = false;
+    static const uint8_t STATE_INBOX_MAX = 8;
+
+    volatile bool subscribed[CH_COUNT] = {};
+    volatile uint16_t peerHandle = 0;
+    volatile bool linkActive = false;       // something to clean up when the phone disconnects
+
+    // Outgoing message per characteristic, sent in chunks from loop()
+    struct TxMessage {
+      std::vector<uint8_t> body;
+      uint16_t status = 0;
+      size_t sent = 0;            // body bytes already sent
+      bool headerSent = false;
+      bool active = false;
+      uint32_t lastProgress = 0;  // millis() of the last chunk sent
+    };
+    TxMessage tx[CH_COUNT];
+    static const uint8_t CHUNKS_PER_LOOP = 4;          // NimBLE refuses more when its buffers are full; retried next loop
+    static const uint32_t TX_STALL_TIMEOUT_MS = 5000;  // drop a message that can't be sent for this long
+
+    // State pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
+    unsigned long seenInterfaceUpdate = 0;
+    bool stateDirty = false;              // changed since the last push
+    volatile bool stateRequested = false; // send now: on subscribe, or {"v":true}
+    uint16_t stateErrorStatus = 0;        // error to report on State before the next push (0 = none)
+    // AI: end
 
     // String constants for config
     static const char _name[];
@@ -93,8 +127,19 @@ class BLEUsermod : public Usermod {
     // Private methods
     void initBLE();
     void deinitBLE();
-    void updateCharacteristics();
+    // AI: below section - State + Request characteristics (Task 15)
+    void processInbox();
+    void handleStateWrite(const std::string& patch);
+    void handleRequest(const std::string& request);
+    void queueStatePush();
+    uint16_t buildJson(uint8_t route, std::vector<uint8_t>& out);
+    void startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body);
+    void sendChunks();
+    bool sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk);
+    void resetLink();
+    // AI: end
     void setPairingMode(bool enable);
+    void enforceBondedOnly();
 
   public:
     // Constructor
@@ -118,8 +163,26 @@ class BLEUsermod : public Usermod {
     inline bool isEnabled() { return enabled; }
     inline bool isPairingMode() { return pairingMode; }
 
-    // Called by button handler when button0 is double-clicked
+    // Watches button 0 for a double-click (enables pairing mode); never consumes the button
+    bool handleButton(uint8_t b) override;
+
+    // Called when button0 is double-clicked
     void onButton0DoubleClick();
+
+    // Called from the NimBLE host task (ble_callbacks.h); they only queue work for loop()
+    void onBleWrite(Channel ch, const uint8_t* data, size_t len, uint16_t connHandle);
+    void onBleSubscribe(Channel ch, bool notify, uint16_t connHandle);
+
+  private:
+    // AI: below section - button 0 double-click detection, timing mirrors wled00/button.cpp
+    static const uint16_t BTN_DEBOUNCE_MS = 50;      // WLED_DEBOUNCE_THRESHOLD
+    static const uint16_t BTN_LONG_PRESS_MS = 600;   // WLED_LONG_PRESS
+    static const uint16_t BTN_DOUBLE_PRESS_MS = 350; // WLED_DOUBLE_PRESS
+    bool btnWasPressed = false;
+    uint32_t btnEdgeTime = 0;        // last accepted press/release edge (debounce)
+    uint32_t btnPressTime = 0;       // when the current press started
+    uint32_t btnFirstReleaseTime = 0; // release time of a pending first short press (0 = none)
+    // AI: end
 };
 
 #endif // USERMOD_BLE_H

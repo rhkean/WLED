@@ -7,9 +7,9 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 - **Secure by Default:** Only allows connections from bonded (paired) devices
 - **Encrypted:** All communication encrypted; authentication required
 - **Button-Activated Pairing:** Pairing mode enabled only via button0 double-click (30-second timeout)
-- **Full Endpoint Coverage:** BLE characteristics mirror HTTP/JSON endpoints
-- **Real-Time Sync:** Characteristics notify clients of state changes
-- **Data Chunking:** Large responses automatically chunked for MTU compatibility
+- **Same data as HTTP:** two characteristics carry WLED's JSON API (`/json/state`, `/json/info`, `/json/si`)
+- **Real-Time Sync:** the state is pushed on every change, at the same moments as WebSocket (`/ws`) clients are updated
+- **Data Chunking:** answers are split into notifications that fit the connection's MTU
 
 ## Usage
 
@@ -23,7 +23,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 1. **Enable pairing mode:** Double-click button 0
    - Device will advertise and accept new BLE connections for 30 seconds
-   - Pairing mode auto-disables after timeout or successful pairing
+   - Pairing mode turns off by itself after 30 seconds
 
 2. **Pair from mobile app:**
    - Scan for WLED BLE device
@@ -34,79 +34,91 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 ### Mobile Client Development
 
-**Service UUID (128-bit):**
-```
-47c08578-33a2-490b-b15c-2917f9874268
-```
-
-**Characteristic UUIDs:** See [BLE_UUIDs_Reference.md](../../.claude_documents/BLE_UUIDs_Reference.md)
-
-**Example discovery:**
-```
-1. Scan for BLE device advertising service UUID 47c08578-33a2-490b-b15c-2917f9874268
-2. Connect (requires bonding on first connection)
-3. Subscribe to state notifications (characteristics 0xA0XX)
-4. Write to control characteristics to change LED state
-```
+1. Scan for service `47c08578-33a2-490b-b15c-2917f9874268` and connect (pair during the window the first time).
+2. Android: request MTU 517 (iOS negotiates by itself).
+3. Subscribe to **State** and **Request** (subscribing needs an encrypted link).
+4. Write `GET /json/info` to Request. `info.mac` is the device's Wi-Fi MAC (not its BLE address).
+5. The State subscription delivers the current state, and a new one after every change.
+6. Write state patches (`{"on":true}`, `{"bri":128}`) to State.
 
 ## Configuration
 
 Settings available in WLED web UI under "BLE" section (future versions):
 
-- `enabled` — Enable/disable BLE (default: true if compiled)
+- `enabled` — Enable/disable BLE (default: true; turn it off in Settings → Usermods)
 - `bleName` — Advertised device name (future)
 - `txPower` — BLE transmit power in dBm (future)
 
 ## Characteristics
 
-### State Control (Read + Write + Notify)
-- **Power** (0xA001): bool (0x00 or 0x01)
-- **Brightness** (0xA002): uint8 (0–255)
-- **Color** (0xA003): uint32 (RGB as 0xRRGGBB)
-- **Effect** (0xA004): uint16 (effect ID)
-- **Speed** (0xA005): uint8 (0–255)
-- **Intensity** (0xA006): uint8 (0–255)
-- **Palette** (0xA007): uint16 (palette ID)
+| Name | UUID | Properties |
+|---|---|---|
+| State | `47c08578-33a2-490b-b15c-2917f9874B04` | Write (encrypted) + Notify |
+| Request | `47c08578-33a2-490b-b15c-2917f9874B05` | Write (encrypted) + Notify |
 
-### Configuration (Read + Write)
-- **Segments** (0xB001): JSON array (chunked if needed)
-- **Presets** (0xB002): JSON array (read-only list)
-- **Config** (0xB003): JSON object (full settings, chunked)
+Neither is readable: answers can be larger than the 512 bytes a characteristic value can hold, so they always arrive as notifications.
 
-### Info (Read-Only)
-- **Version** (0xC001): String "17.0.0-devV5"
-- **Uptime** (0xC002): uint32 (seconds)
-- **Free Heap** (0xC003): uint32 (bytes)
-- **LED Count** (0xC004): uint16 (pixels)
-- **Max Segments** (0xC005): uint16
-- **Segment Count** (0xC006): uint16
-- **Effect List** (0xC007): JSON array (chunked)
+### State
+Works like WLED's `/ws`, carrying `/json/state` only.
+- **Write** one JSON object (max 512 bytes):
+  - a patch, applied like `POST /json/state`: `{"on":false}`, `{"bri":128}`, `{"ps":3}`, `{"seg":[{"fx":9}]}`, …
+  - `{"v":true}` alone: send the current state now. A patch that includes `"v":true` also gets the state at once.
+- **Notify** the current state:
+  - when the phone subscribes (also when a bonded phone reconnects);
+  - after `"v"`;
+  - whenever WLED updates its `/ws` clients (any change from any source, at most once a second).
+- Errors: status 400 (invalid JSON) or 503 (busy; send again).
 
-### Control (Write-Only / Triggers)
-- **Preset Save** (0xD001): uint8 (preset ID to save to)
-- **Preset Load** (0xD002): uint8 (preset ID to load from)
-- **Reboot** (0xD003): any value (triggers restart)
-- **Reset Config** (0xD004): any value (factory reset)
+### Request
+- **Write** one request line (max 512 bytes): `<METHOD> <path>`, e.g. `GET /json/info`.
+- **Notify** the answer as one message.
+
+| Path | Answer |
+|---|---|
+| `/json/info` | Same as HTTP `GET /json/info` |
+| `/json/state` | Same as HTTP `GET /json/state` |
+| `/json/si` | `{"state":…,"info":…}` (what `/ws` sends) |
+
+Errors: 404 (unknown path), 405 (method other than `GET`), 400 (malformed line), 503 (busy). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
+
+### Message framing
+Every answer or push is one message, sent as one or more notifications (chunks). A notification is at most MTU − 3 bytes (longer ones would be truncated), so the board splits it:
+
+```
+first chunk:  [flags][status u16 LE][body length u32 LE][body ...]
+other chunks: [flags][body ...]
+flags: 0x80 = first chunk, 0x40 = last chunk (0xC0 = the whole message in one chunk)
+```
+
+Status codes are HTTP-style (200, 400, 404, 405, 503). Error messages have an empty body. To reassemble, start a new buffer on a first chunk (dropping any unfinished one), append each chunk's body bytes, and parse the JSON after the last chunk. Constants: `ble_characteristics.h`.
 
 ## Build Flags
 
-The following flags are set for the BLE build environment:
+The `RHKeanBLE_S3` environment extends `esp32s3dev_8MB_opi` and adds:
 
 ```
--D WLED_DISABLE_ALEXA           # Save space
--D WLED_DISABLE_BLYNK           # Save space
--D WLED_DISABLE_HUESYNC         # Save space
--D WLED_DISABLE_LOXONE          # Save space
--D WLED_DISABLE_INFRARED        # Save space
--D WLED_DISABLE_WEBSOCKETS      # Save space
--D WLED_DISABLE_MQTT            # Save space
--D WLED_DISABLE_2D              # Save space
--D WLED_DISABLE_PXMAGIC         # Save space
--D WLED_DISABLE_ESPNOW          # Save space
--D WLED_MAX_BUTTONS=7           # 7 buttons available
+-D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi_BLE\"   # Unique release name (no official OTA match)
+-D WLED_MAX_BUTTONS=7                          # 7 buttons available
+-D WLED_DISABLE_ESPNOW                         # Off for now: ESP-NOW + BLE failed with older code; to be retested
 ```
 
-Adjust as needed if code doesn't fit or if you need specific features.
+All other WLED features stay enabled, WebSockets included. NimBLE-Arduino `^2.6.0` is installed automatically from this usermod's `library.json`; don't add it to the env's `lib_deps`.
+
+### Pairing type
+
+A phone must always pair during the 30 s window (double-click button 0) before it can read, write or subscribe, and every link is encrypted. There is no open-access build: in Bluetooth LE, pairing and encryption are the same mechanism, so a phone can only prove it is the paired one by encrypting.
+
+By default only **LE Secure Connections** pairing is accepted; no build flag is needed. To also accept older **legacy** pairing (for old phones or adapters), add one flag:
+
+```
+-D BLE_ALLOW_LEGACY_PAIRING
+```
+
+Secure Connections is still used whenever the phone supports it.
+
+How it works: legacy pairing is compiled out of NimBLE with `MYNEWT_VAL_BLE_SM_LEGACY=0`. NimBLE compiles its own sources without this usermod's headers, so `setup_ble.py` (this usermod's `library.json` `extraScript`) applies the define to the build environment NimBLE is set up from. The build log shows which mode was chosen (`BLE usermod: Secure Connections pairing only` or `... legacy pairing allowed`). Two checks catch mistakes:
+- The build stops with an error if legacy pairing ends up compiled in without `BLE_ALLOW_LEGACY_PAIRING`, i.e. if the script didn't run.
+- A warning is shown if `BLE_ALLOW_LEGACY_PAIRING` is set but `-D MYNEWT_VAL_BLE_SM_LEGACY=0` is also in `build_flags` (remove it).
 
 ## Security Model
 
@@ -119,7 +131,7 @@ Adjust as needed if code doesn't fit or if you need specific features.
 ### Limitations
 - **Range:** BLE limited to ~50-100m (depending on antenna and environment)
 - **Pairing Window:** 30 seconds to prevent brute-force pairing
-- **Device Limit:** ~8-16 bonds in NVS (device-dependent, typically not limiting)
+- **Device Limit:** 3 bonds (the oldest is replaced) and one connection at a time
 
 ## Troubleshooting
 
@@ -133,10 +145,10 @@ Adjust as needed if code doesn't fit or if you need specific features.
 - Verify pairing mode is active (LED should indicate, app should show pairing UI)
 - Check mobile app supports BLE pairing
 
-### Characteristics not updating
-- Verify notification subscriptions are active
-- Check LED state is actually changing
-- Monitor free heap (BLE needs heap for buffers)
+### No State pushes or Request answers
+- Verify the phone is subscribed to the characteristic (answers aren't sent otherwise)
+- State pushes follow WLED's `/ws` updates: at most once a second, only after a change
+- Messages that can't be sent for 5 s are dropped (`BLE: dropping a message that can't be delivered` in a debug build)
 
 ### Code doesn't fit
 - Further disable features in `platformio_override.ini`
@@ -148,23 +160,23 @@ Adjust as needed if code doesn't fit or if you need specific features.
 **File Structure:**
 ```
 usermods/BLE/
-├── library.json              # Metadata
+├── library.json              # Metadata, NimBLE dependency, build script
+├── setup_ble.py              # Build script: Secure Connections only (see "Pairing type")
 ├── usermod_ble.h             # Class declaration + UUIDs
 ├── usermod_ble.cpp           # Implementation
+├── ble_callbacks.h           # NimBLE server and characteristic callbacks
+├── ble_characteristics.h     # Message framing constants
 └── readme.md                 # This file
 ```
 
 **Implementation Status:**
-- ✅ Skeleton & registration
-- ✅ Configuration interface
-- ⏳ NimBLE initialization (Task 3)
-- ⏳ Characteristic read/write (Tasks 4-5)
-- ⏳ Button integration (Task 6)
-- ⏳ Full endpoint coverage (Tasks 7-12)
+- ✅ Secure pairing (30 s window, bonded + encrypted only, Secure Connections)
+- ✅ Button 0 double-click detection (`handleButton()` hook)
+- ✅ State + Request characteristics (`/json/state`, `/json/info`, `/json/si`), not yet tested on hardware
+- ⏳ Web UI files and a file manifest over Request
+- Not planned: OTA updates over BLE (use Wi-Fi)
 
 ## References
 
 - [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino)
-- [BLE UUIDs Reference](../../.claude_documents/BLE_UUIDs_Reference.md)
-- [BLE Design Document](../../.claude_documents/BLE_Usermod_Design.md)
 - [WLED Documentation](https://kno.wled.ge)

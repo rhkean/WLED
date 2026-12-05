@@ -7,6 +7,23 @@
 #include <NimBLEService.h>
 #include <NimBLECharacteristic.h>
 
+// AI: below section - pairing type check and characteristic permissions (see usermod_ble.h "Security")
+// setup_ble.py applies MYNEWT_VAL_BLE_SM_LEGACY=0 to NimBLE and to this usermod unless BLE_ALLOW_LEGACY_PAIRING is set
+#if MYNEWT_VAL_BLE_SM_LEGACY && !defined(BLE_ALLOW_LEGACY_PAIRING)
+  #error "BLE usermod: legacy pairing is compiled in but not allowed - setup_ble.py (library.json extraScript) did not run"
+#endif
+#if !MYNEWT_VAL_BLE_SM_LEGACY && defined(BLE_ALLOW_LEGACY_PAIRING)
+  #warning "BLE usermod: BLE_ALLOW_LEGACY_PAIRING has no effect while MYNEWT_VAL_BLE_SM_LEGACY=0; remove that flag from build_flags"
+#endif
+
+// Use this for every writable characteristic: writes and subscriptions always need a paired, encrypted link.
+#define BLE_PROP_WRITE  (NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC)
+
+// NimBLE host function without a public header: sets the ATT permissions of every
+// Client Characteristic Configuration descriptor (subscribe/unsubscribe) at GATT registration.
+extern "C" void ble_gatts_set_clt_cfg_perm_flags(uint8_t flags);
+// AI: end
+
 // String constants (saved in PROGMEM to reduce RAM usage)
 const char BLEUsermod::_name[] PROGMEM = "BLE";
 const char BLEUsermod::_enabled[] PROGMEM = "enabled";
@@ -48,8 +65,18 @@ void BLEUsermod::loop() {
     setPairingMode(false);
   }
 
-  // Update characteristics if LED state changed (Task 4)
-  updateCharacteristics();
+  // Drop connections that never encrypted with a bond
+  enforceBondedOnly();
+
+  // AI: below section - State + Request characteristics (Task 15)
+  if (static_cast<NimBLEServer*>(pServer)->getConnectedCount() == 0) {
+    if (linkActive) resetLink();  // phone gone: drop queued work and unsent messages
+    return;
+  }
+  processInbox();     // phone's writes: State patches and Request lines
+  queueStatePush();   // state changed, subscribed, or asked for
+  sendChunks();       // a few notifications per loop
+  // AI: end
 }
 
 /*
@@ -154,20 +181,20 @@ void BLEUsermod::initBLE() {
   // Initialize NimBLE device
   DEBUG_PRINTLN(F("BLE Usermod: NimBLEDevice::init()"));
   NimBLEDevice::init(WLED_PRODUCT_NAME);
+  NimBLEDevice::setMTU(ble_proto::MTU_PREFERRED);  // larger notifications = fewer chunks; the phone picks the final MTU
 
-  // Set security callbacks for bonding/pairing
-  DEBUG_PRINTLN(F("BLE Usermod: Setting security callbacks"));
-  BLEUsermodSecurityCallbacks* securityCallbacks = new BLEUsermodSecurityCallbacks();
-  NimBLEDevice::setSecurityCallbacks(securityCallbacks);
+  // Security: bonding is only allowed while pairing mode is on (setPairingMode toggles it).
+  // Existing bonds still encrypt with their stored keys when bonding is off.
+  DEBUG_PRINTLN(F("BLE Usermod: Setting security (bonding only in pairing mode, MITM)"));
+  NimBLEDevice::setSecurityAuth(pairingMode, true, true);  // bonding=pairingMode, MITM=true, SC=true (legacy pairing compiled out)
 
-  // Set security requirements: Require bonding and encryption
-  DEBUG_PRINTLN(F("BLE Usermod: Setting security (bonding, MITM)"));
-  NimBLEDevice::setSecurityAuth(true, true, false);  // bonding=true, MITM=true, SC=false
-
-  // Create the BLE server
+  // Create the BLE server; NimBLE 2.x delivers security callbacks through the server callbacks
   DEBUG_PRINTLN(F("BLE Usermod: Creating BLE server"));
   pServer = NimBLEDevice::createServer();
   NimBLEServer* pSrv = static_cast<NimBLEServer*>(pServer);
+  ble_usermod_detail::pairingModeFlag = &pairingMode;  // read by the repeat-pairing policy (ble_callbacks.h)
+  pSrv->setCallbacks(new BLEUsermodServerCallbacks());
+  pSrv->advertiseOnDisconnect(true);  // 1.x behaviour; 2.x defaults to false
 
   // Create the service with 128-bit UUID
   DEBUG_PRINTLN(F("BLE Usermod: Creating BLE service"));
@@ -179,40 +206,31 @@ void BLEUsermod::initBLE() {
   DEBUG_PRINT(F("  UUID: "));
   DEBUG_PRINTLN(BLE_SERVICE_UUID_STR);
 
-  // AI: below section - Create read-only state characteristics (Task 4)
+  // AI: below section - State + Request characteristics (Task 15)
+  // No READ property: answers can be longer than the 512 bytes a characteristic value can hold,
+  // so both are "write, then receive notifications" (framing in ble_characteristics.h).
+  NimBLECharacteristic* pState = pSvc->createCharacteristic(NimBLEUUID(BLE_CHAR_STATE_UUID_STR), BLE_PROP_WRITE | NIMBLE_PROPERTY::NOTIFY);
+  pState->setCallbacks(new BLEUsermodCharCallbacks(this, CH_STATE));
+  pChar[CH_STATE] = pState;
 
-  // Power characteristic (0xA001) - read-only, 1 byte
-  NimBLEUUID powerUUID(BLE_CHAR_POWER_UUID_STR);
-  pCharPower = pSvc->createCharacteristic(powerUUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  NimBLECharacteristic* pPower = static_cast<NimBLECharacteristic*>(pCharPower);
-  pPower->setValue((uint8_t)0);  // Initialize to off
-  DEBUG_PRINTLN(F("BLE: Power characteristic created"));
-
-  // Brightness characteristic (0xA002) - read-only, 1 byte
-  NimBLEUUID brightnessUUID(BLE_CHAR_BRIGHTNESS_UUID_STR);
-  pCharBrightness = pSvc->createCharacteristic(brightnessUUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  NimBLECharacteristic* pBrightness = static_cast<NimBLECharacteristic*>(pCharBrightness);
-  pBrightness->setValue((uint8_t)255);  // Initialize to max
-  DEBUG_PRINTLN(F("BLE: Brightness characteristic created"));
-
-  // Color characteristic (0xA003) - read-only, 3 bytes (RGB)
-  NimBLEUUID colorUUID(BLE_CHAR_COLOR_UUID_STR);
-  pCharColor = pSvc->createCharacteristic(colorUUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  NimBLECharacteristic* pColor = static_cast<NimBLECharacteristic*>(pCharColor);
-  uint8_t colorInit[3] = {255, 255, 255};  // Initialize to white
-  pColor->setValue(colorInit, 3);
-  DEBUG_PRINTLN(F("BLE: Color characteristic created"));
-
+  NimBLECharacteristic* pRequest = pSvc->createCharacteristic(NimBLEUUID(BLE_CHAR_REQUEST_UUID_STR), BLE_PROP_WRITE | NIMBLE_PROPERTY::NOTIFY);
+  pRequest->setCallbacks(new BLEUsermodCharCallbacks(this, CH_REQUEST));
+  pChar[CH_REQUEST] = pRequest;
+  DEBUG_PRINTLN(F("BLE: State and Request characteristics created"));
   // AI: end
 
-  // Start the service
-  pSvc->start();
-  DEBUG_PRINTLN(F("BLE Usermod: Service started"));
+  // AI: below section - subscriptions require encryption too (READ_ENC only covers reads)
+  // Must run before the GATT server starts (pAdv->start() below), when the descriptors are registered.
+  ble_gatts_set_clt_cfg_perm_flags(BLE_ATT_F_READ | BLE_ATT_F_WRITE | BLE_ATT_F_WRITE_ENC);
+  // AI: end
 
+  // NimBLE 2.x: services start with the GATT server, which pAdv->start() below starts
   // Setup advertising with the service UUID
   DEBUG_PRINTLN(F("BLE Usermod: Starting advertising"));
   NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
   pAdv->addServiceUUID(serviceUUID);
+  pAdv->enableScanResponse(true);      // 2.x: keeps the name out of the 31-byte adv packet with the 128-bit UUID
+  pAdv->setName(WLED_PRODUCT_NAME);    // 2.x no longer advertises the device name automatically
   pAdv->setMinInterval(0x20);  // 20ms
   pAdv->setMaxInterval(0x40);  // 40ms
   pAdv->start();
@@ -248,53 +266,225 @@ void BLEUsermod::deinitBLE() {
 }
 // AI: end
 
-// AI: below section - Notify BLE clients of state changes (Task 4)
-void BLEUsermod::updateCharacteristics() {
-  if (!enabled || !initDone || pServer == nullptr) return;
+// AI: below section - State + Request characteristics (Task 15)
+namespace {
+  // Paths served on the Request characteristic, same JSON as the HTTP endpoints
+  enum Route : uint8_t { ROUTE_STATE, ROUTE_INFO, ROUTE_STATE_INFO };
+  struct RouteEntry { const char* path; Route route; };
+  const RouteEntry ROUTES[] = {
+    { "/json/state", ROUTE_STATE },
+    { "/json/info",  ROUTE_INFO },
+    { "/json/si",    ROUTE_STATE_INFO },  // {"state":…,"info":…}, what /ws sends
+  };
+}
 
-  // Check power state
-  bool currentPower = (bri > 0);
-  if (currentPower != lastPower) {
-    lastPower = currentPower;
-    if (pCharPower != nullptr) {
-      NimBLECharacteristic* pChar = static_cast<NimBLECharacteristic*>(pCharPower);
-      uint8_t val = currentPower ? 0x01 : 0x00;
-      pChar->setValue(&val, 1);
-      pChar->notify();
-      DEBUG_PRINT(F("BLE: Notified Power: "));
-      DEBUG_PRINTLN(currentPower);
+// NimBLE host task: queue the write for loop(); WLED's state and JSON buffer aren't thread-safe
+void BLEUsermod::onBleWrite(Channel ch, const uint8_t* data, size_t len, uint16_t connHandle) {
+  std::lock_guard<std::mutex> lock(inboxMutex);
+  peerHandle = connHandle;
+  linkActive = true;
+  if (ch == CH_STATE) {
+    if (stateInbox.size() >= STATE_INBOX_MAX) { stateInboxOverflow = true; return; }  // reported as 503
+    stateInbox.emplace_back(reinterpret_cast<const char*>(data), len);
+  } else {
+    requestInbox.assign(reinterpret_cast<const char*>(data), len);  // replaces a request not yet started
+    requestWaiting = true;
+  }
+}
+
+// NimBLE host task
+void BLEUsermod::onBleSubscribe(Channel ch, bool notify, uint16_t connHandle) {
+  peerHandle = connHandle;
+  linkActive = true;
+  subscribed[ch] = notify;
+  if (ch == CH_STATE && notify) stateRequested = true;  // like /ws: the current state right away
+}
+
+void BLEUsermod::resetLink() {
+  {
+    std::lock_guard<std::mutex> lock(inboxMutex);
+    stateInbox.clear();
+    requestInbox.clear();
+    requestWaiting = false;
+    stateInboxOverflow = false;
+  }
+  for (uint8_t ch = 0; ch < CH_COUNT; ch++) {
+    subscribed[ch] = false;
+    tx[ch] = TxMessage();  // also frees the body
+  }
+  stateDirty = false;
+  stateRequested = false;
+  stateErrorStatus = 0;
+  linkActive = false;
+}
+
+void BLEUsermod::processInbox() {
+  std::deque<std::string> patches;
+  std::string request;
+  bool haveRequest = false;
+  bool overflow = false;
+  {
+    std::lock_guard<std::mutex> lock(inboxMutex);
+    patches.swap(stateInbox);
+    if (requestWaiting) { request.swap(requestInbox); requestWaiting = false; haveRequest = true; }
+    overflow = stateInboxOverflow;
+    stateInboxOverflow = false;
+  }
+  for (const std::string& patch : patches) handleStateWrite(patch);
+  if (overflow) stateErrorStatus = ble_proto::STATUS_BUSY;
+  if (haveRequest) handleRequest(request);
+}
+
+// Same handling as a /ws message (wled00/ws.cpp): {"v":true} alone asks for the state, anything else is applied
+void BLEUsermod::handleStateWrite(const std::string& patch) {
+  if (!requestJSONBufferLock(USERMOD_ID_BLE)) { stateErrorStatus = ble_proto::STATUS_BUSY; return; }
+  DeserializationError error = deserializeJson(*pDoc, patch.data(), patch.size());
+  JsonObject root = pDoc->as<JsonObject>();
+  if (error || root.isNull()) {
+    releaseJSONBufferLock();
+    stateErrorStatus = ble_proto::STATUS_BAD_REQUEST;
+    return;
+  }
+  bool verbose = (root["v"] && root.size() == 1) ? true : deserializeState(root);
+  releaseJSONBufferLock();
+  if (verbose) stateRequested = true;  // a change without "v" is pushed like any other change
+}
+
+// Request line: "<METHOD> <path>[ <etag>]" (the ETag is reserved for file requests, Task 16)
+void BLEUsermod::handleRequest(const std::string& request) {
+  if (!subscribed[CH_REQUEST]) {
+    DEBUG_PRINTLN(F("BLE: request ignored - phone isn't subscribed to Request"));
+    return;
+  }
+  std::vector<uint8_t> body;
+  uint16_t status = ble_proto::STATUS_BAD_REQUEST;
+  size_t sp = request.find(' ');
+  if (sp != std::string::npos && sp > 0) {
+    size_t pathEnd = request.find_first_of(" \r\n", sp + 1);
+    std::string method = request.substr(0, sp);
+    std::string path = request.substr(sp + 1, pathEnd == std::string::npos ? std::string::npos : pathEnd - sp - 1);
+    if (!path.empty() && path[0] == '/') {
+      status = ble_proto::STATUS_NOT_FOUND;
+      for (const RouteEntry& r : ROUTES) {
+        if (path != r.path) continue;
+        status = (method == "GET") ? buildJson(r.route, body) : ble_proto::STATUS_METHOD_NOT_ALLOWED;
+        break;
+      }
+    }
+  }
+  startMessage(CH_REQUEST, status, std::move(body));  // replaces an answer still being sent
+}
+
+uint16_t BLEUsermod::buildJson(uint8_t route, std::vector<uint8_t>& out) {
+  if (!requestJSONBufferLock(USERMOD_ID_BLE)) return ble_proto::STATUS_BUSY;
+  switch (route) {
+    case ROUTE_STATE: serializeState(pDoc->to<JsonObject>()); break;
+    case ROUTE_INFO:  serializeInfo(pDoc->to<JsonObject>());  break;
+    default:
+      serializeState(pDoc->createNestedObject("state"));
+      serializeInfo(pDoc->createNestedObject("info"));
+      break;
+  }
+  size_t len = measureJson(*pDoc);
+  out.resize(len + 1);  // serializeJson() also writes a terminating NUL
+  serializeJson(*pDoc, reinterpret_cast<char*>(out.data()), out.size());
+  out.resize(len);
+  releaseJSONBufferLock();
+  return ble_proto::STATUS_OK;
+}
+
+void BLEUsermod::queueStatePush() {
+  if (lastInterfaceUpdate != seenInterfaceUpdate) {  // WLED just pushed (or scheduled) a /ws update
+    seenInterfaceUpdate = lastInterfaceUpdate;
+    stateDirty = true;
+  }
+  if (!subscribed[CH_STATE]) {
+    stateDirty = false;
+    stateRequested = false;
+    stateErrorStatus = 0;
+    return;
+  }
+  if (tx[CH_STATE].active) return;  // never cut a state message short; the next one follows it
+
+  if (stateErrorStatus) {
+    startMessage(CH_STATE, stateErrorStatus, std::vector<uint8_t>());
+    stateErrorStatus = 0;
+  } else if (stateRequested || stateDirty) {
+    std::vector<uint8_t> body;
+    if (buildJson(ROUTE_STATE, body) != ble_proto::STATUS_OK) return;  // JSON buffer busy: try again next loop
+    startMessage(CH_STATE, ble_proto::STATUS_OK, std::move(body));
+    stateRequested = false;
+    stateDirty = false;
+  }
+}
+
+void BLEUsermod::startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body) {
+  TxMessage& m = tx[ch];
+  m.body = std::move(body);
+  m.status = status;
+  m.sent = 0;
+  m.headerSent = false;
+  m.active = true;
+  m.lastProgress = millis();
+}
+
+// Sends up to CHUNKS_PER_LOOP chunks, taking turns between State and Request so a long answer
+// doesn't hold up state pushes. NimBLE refuses a chunk when its buffers are full; it is retried next loop.
+void BLEUsermod::sendChunks() {
+  uint16_t handle = peerHandle;
+  uint16_t mtu = static_cast<NimBLEServer*>(pServer)->getPeerMTU(handle);
+  if (mtu < ble_proto::MTU_DEFAULT) mtu = ble_proto::MTU_DEFAULT;
+  if (mtu > ble_proto::MTU_MAX) mtu = ble_proto::MTU_MAX;
+  size_t maxChunk = mtu - ble_proto::ATT_NOTIFY_OVERHEAD;
+
+  uint32_t now = millis();
+  for (uint8_t ch = 0; ch < CH_COUNT; ch++) {
+    TxMessage& m = tx[ch];
+    if (m.active && (!subscribed[ch] || now - m.lastProgress > TX_STALL_TIMEOUT_MS)) {
+      DEBUG_PRINTLN(F("BLE: dropping a message that can't be delivered"));
+      m = TxMessage();
     }
   }
 
-  // Check brightness
-  uint8_t currentBrightness = strip.getBrightness();
-  if (currentBrightness != lastBrightness) {
-    lastBrightness = currentBrightness;
-    if (pCharBrightness != nullptr) {
-      NimBLECharacteristic* pChar = static_cast<NimBLECharacteristic*>(pCharBrightness);
-      pChar->setValue(&currentBrightness, 1);
-      pChar->notify();
-      DEBUG_PRINT(F("BLE: Notified Brightness: "));
-      DEBUG_PRINTLN(currentBrightness);
+  uint8_t budget = CHUNKS_PER_LOOP;
+  while (budget) {
+    bool any = false;
+    for (uint8_t ch = 0; ch < CH_COUNT && budget; ch++) {
+      if (!tx[ch].active) continue;
+      any = true;
+      if (!sendNextChunk(static_cast<Channel>(ch), handle, maxChunk)) return;  // out of buffers
+      budget--;
     }
+    if (!any) return;
   }
+}
 
-  // Check color
-  uint32_t currentColor = strip.getMainSegment().colors[0];
-  if (currentColor != lastColor) {
-    lastColor = currentColor;
-    if (pCharColor != nullptr) {
-      NimBLECharacteristic* pChar = static_cast<NimBLECharacteristic*>(pCharColor);
-      uint8_t colorBytes[3] = {
-        (uint8_t)((currentColor >> 16) & 0xFF),  // Red
-        (uint8_t)((currentColor >> 8) & 0xFF),   // Green
-        (uint8_t)(currentColor & 0xFF)           // Blue
-      };
-      pChar->setValue(colorBytes, 3);
-      pChar->notify();
-      DEBUG_PRINTLN(F("BLE: Notified Color"));
-    }
+bool BLEUsermod::sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk) {
+  TxMessage& m = tx[ch];
+  uint8_t buf[ble_proto::MTU_MAX];
+  size_t pos = ble_proto::FLAGS_LEN;
+  uint8_t flags = 0;
+
+  if (!m.headerSent) {
+    flags |= ble_proto::FLAG_FIRST;
+    uint32_t len = m.body.size();
+    buf[pos++] = m.status & 0xFF;
+    buf[pos++] = m.status >> 8;
+    for (uint8_t i = 0; i < 4; i++) buf[pos++] = (len >> (8 * i)) & 0xFF;
   }
+  size_t n = std::min(maxChunk - pos, m.body.size() - m.sent);
+  if (n) memcpy(buf + pos, m.body.data() + m.sent, n);
+  pos += n;
+  if (m.sent + n == m.body.size()) flags |= ble_proto::FLAG_LAST;
+  buf[0] = flags;
+
+  if (!static_cast<NimBLECharacteristic*>(pChar[ch])->notify(buf, pos, handle)) return false;
+
+  m.headerSent = true;
+  m.sent += n;
+  m.lastProgress = millis();
+  if (flags & ble_proto::FLAG_LAST) m = TxMessage();  // done; frees the body
+  return true;
 }
 // AI: end
 
@@ -312,19 +502,115 @@ void BLEUsermod::setPairingMode(bool enable) {
     DEBUG_PRINT(F("BLE Usermod: pairing mode ENABLED for "));
     DEBUG_PRINT(PAIRING_TIMEOUT_SEC);
     DEBUG_PRINTLN(F(" seconds"));
-
-    // TODO: Update BLE advertiser to allow pairing
   } else {
     DEBUG_PRINTLN(F("BLE Usermod: pairing mode DISABLED - re-locking"));
-
-    // TODO: Update BLE advertiser to require bonding/pairing
   }
+
+  // Advertising stays on in both modes so bonded phones can reconnect; only new bonds are gated.
+  // AI: below section - allow new bonds only during the pairing window (security #3)
+  if (pServer != nullptr) {
+    NimBLEDevice::setSecurityAuth(enable, true, true);  // bonding=enable, MITM=true, SC=true
+  }
+  // AI: end
 }
 
+// AI: below section - disconnect connections that are not encrypted with a bond (security #4)
 /*
- * onButton0DoubleClick() - Called when button0 is double-clicked
+ * enforceBondedOnly() - Called from loop() about once a second
+ * onAuthenticationComplete() already rejects failed or unbonded pairings; this catches phones
+ * that never respond to the security request. The timeout is paused while pairing mode is on.
+ */
+void BLEUsermod::enforceBondedOnly() {
+  if (pServer == nullptr) return;
+  uint32_t now = millis();
+  if (now - lastAuthCheck < AUTH_CHECK_INTERVAL_MS) return;
+  lastAuthCheck = now;
+
+  NimBLEServer* pSrv = static_cast<NimBLEServer*>(pServer);
+  std::vector<uint16_t> peers = pSrv->getPeerDevices();
+
+  // Forget connections that have closed
+  for (auto& p : pendingConns) {
+    if (p.used && std::find(peers.begin(), peers.end(), p.handle) == peers.end()) p.used = false;
+  }
+
+  for (uint16_t handle : peers) {
+    NimBLEConnInfo info = pSrv->getPeerInfoByHandle(handle);
+    PendingConn* entry = nullptr;
+    PendingConn* freeSlot = nullptr;
+    for (auto& p : pendingConns) {
+      if (p.used && p.handle == handle) entry = &p;
+      else if (!p.used && freeSlot == nullptr) freeSlot = &p;
+    }
+
+    if (info.isEncrypted() && info.isBonded()) {
+      if (entry != nullptr) entry->used = false;  // authorized
+      continue;
+    }
+
+    if (entry == nullptr) {
+      if (freeSlot == nullptr) {  // cannot track it, so do not trust it
+        pSrv->disconnect(handle);
+        continue;
+      }
+      *freeSlot = { handle, now, true };
+      continue;
+    }
+
+    if (pairingMode) {
+      entry->since = now;  // pause the clock during the pairing window
+    } else if (now - entry->since > AUTH_TIMEOUT_MS) {
+      DEBUG_PRINTLN(F("BLE Usermod: unbonded connection timed out - disconnecting"));
+      pSrv->disconnect(handle);
+      entry->used = false;
+    }
+  }
+}
+// AI: end
+
+// AI: below section - detect a button 0 double-click without touching wled00/button.cpp
+/*
+ * handleButton() - WLED calls this every button cycle, for each configured button, before its own handling.
+ * Returns false so WLED still handles the button normally (short press, long press, and its own
+ * double-press preset if one is assigned). Same timing as WLED: two short presses (< 600 ms),
+ * the second starting within 350 ms of the first release.
+ */
+bool BLEUsermod::handleButton(uint8_t b) {
+  if (!enabled || !initDone || b != 0) return false;
+  uint8_t type = buttons[0].type;
+  if (type != BTN_TYPE_PUSH && type != BTN_TYPE_PUSH_ACT_HIGH && type != BTN_TYPE_TOUCH) return false;  // momentary buttons only
+
+  uint32_t now = millis();
+  if (btnFirstReleaseTime && now - btnFirstReleaseTime > BTN_DOUBLE_PRESS_MS && !btnWasPressed) {
+    btnFirstReleaseTime = 0;  // second press never came
+  }
+
+  bool pressed = isButtonPressed(0);
+  if (pressed == btnWasPressed || now - btnEdgeTime < BTN_DEBOUNCE_MS) return false;
+  btnWasPressed = pressed;
+  btnEdgeTime = now;
+
+  if (pressed) {  // press edge
+    btnPressTime = now;
+    return false;
+  }
+
+  // release edge
+  if (now - btnPressTime >= BTN_LONG_PRESS_MS) {  // long press: not part of a double-click
+    btnFirstReleaseTime = 0;
+  } else if (btnFirstReleaseTime && btnPressTime - btnFirstReleaseTime <= BTN_DOUBLE_PRESS_MS) {
+    btnFirstReleaseTime = 0;
+    onButton0DoubleClick();
+  } else {
+    btnFirstReleaseTime = now;  // first short press; wait for the second
+  }
+  return false;
+}
+// AI: end
+
+/*
+ * onButton0DoubleClick() - Called by handleButton() when button 0 is double-clicked
  * Enables pairing mode for 30 seconds
- * This will be called from button.cpp (Task 6)
  */
 void BLEUsermod::onButton0DoubleClick() {
   DEBUG_PRINTLN(F("BLE Usermod: button0 double-click detected"));

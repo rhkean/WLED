@@ -1,10 +1,5 @@
 #include "wled.h"
 
-// Include BLE usermod for button integration (Task 6)
-#ifdef USERMOD_ID_BLE
-#include "../usermods/BLE/usermod_ble.h"
-#endif
-
 /*
  * Physical IO
  */
@@ -82,19 +77,7 @@ void doublePressAction(uint8_t b)
 {
   if (!buttons[b].macroDoublePress) {
     switch (b) {
-      // AI: below section - button 0 double-click enables BLE pairing mode (Task 6)
-      case 0: {
-        #ifdef USERMOD_ID_BLE
-        Usermod* bleMod = UsermodManager::lookup(USERMOD_ID_BLE);
-        if (bleMod != nullptr) {
-          DEBUG_PRINTLN(F("Button: BLE pairing mode enabled via double-click"));
-          BLEUsermod* bleUsermod = static_cast<BLEUsermod*>(bleMod);
-          bleUsermod->onButton0DoubleClick();
-        }
-        #endif
-        break;
-      }
-      // AI: end
+      //case 0: toggleOnOff(); colorUpdated(CALL_MODE_BUTTON); break; //instant short press on button 0 if no macro set
       case 1: ++effectPalette %= getPaletteCount(); colorUpdated(CALL_MODE_BUTTON); break;
     }
   } else {
