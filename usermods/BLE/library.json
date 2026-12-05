@@ -1,0 +1,14 @@
+{
+  "name": "BLE",
+  "version": "1.0.0",
+  "description": "Secure BLE control with NimBLE - bonded/paired devices only, pairing via button double-click",
+  "keywords": ["BLE", "Bluetooth", "NimBLE", "control"],
+  "author": "RHKean",
+  "license": "EUPL-1.2",
+  "build": {
+    "libArchive": false
+  },
+  "dependencies": {
+    "h2zero/NimBLE-Arduino": "^1.4.0"
+  }
+}
