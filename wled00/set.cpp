@@ -470,16 +470,6 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
     doInitBusses = busesChanged;
   } break;
 
-  //UI
-  case SUBPAGE_UI: {
-    strlcpy(serverDescription, request->arg(F("DS")).c_str(), 33);
-    simplifiedUI = request->hasArg(F("SU"));
-    DEBUG_PRINTLN(F("Enumerating ledmaps"));
-    enumerateLedmaps();
-    DEBUG_PRINTLN(F("Loading custom palettes"));
-    loadCustomPalettes(); // (re)load all custom palettes
-  } break;
-
   //SYNC
   case SUBPAGE_SYNC: {
     int t = request->arg(F("UP")).toInt();
