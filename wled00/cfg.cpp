@@ -54,6 +54,15 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
 
   long vid = doc[F("vid")] | VERSION; // 2605010 note: "vid" can be used to detect an update from older versions but only on first call, it is written to the new VID after buses are initialized
 
+  // WiFi lock: while WiFi and OTA are locked, the settings of the WiFi settings page can't be changed at runtime (same as the /settings/wifi form)
+  if (!fromFS && wifiLock && otaLock) {
+    doc.remove("nw");
+    doc.remove("ap");
+    doc.remove(F("wifi"));
+    doc.remove(F("eth"));
+    doc["id"].remove(F("mdns"));
+  }
+
   JsonObject id = doc["id"];
   getStringFromJson(cmDNS, id[F("mdns")], 33, true); // remove leading/trailing spaces (fixes #5999)
   getStringFromJson(serverDescription, id[F("name")], 33);
