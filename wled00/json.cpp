@@ -1421,6 +1421,19 @@ void serveJson(AsyncWebServerRequest* request)
       #ifdef WLED_ENABLE_ADALIGHT
       lDoc["hw"][F("adal")] = true; // Adalight compiled in
       #endif
+      // read-only values for the Time settings page, not stored in cfg.json
+      lDoc[F("timers")][F("max")] = WLED_MAX_TIMERS;
+      {
+        char tm[32];
+        getTimeString(tm);
+        lDoc["if"][F("ntp")][F("time")] = tm; // current local time
+        if ((int)(longitude*10.0f) || (int)(latitude*10.0f)) { // location set: same condition as the former settings script
+          sprintf_P(tm, PSTR("%02d:%02d"), hour(sunrise), minute(sunrise));
+          lDoc["if"][F("ntp")][F("sunrise")] = tm;
+          sprintf_P(tm, PSTR("%02d:%02d"), hour(sunset), minute(sunset));
+          lDoc["if"][F("ntp")][F("sunset")] = tm;
+        }
+      }
       break;
     case json_target::pins:
       serializePins(lDoc); break;

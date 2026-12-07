@@ -45,7 +45,7 @@ static constexpr bool validatePinsAndTypes(const unsigned* types, unsigned numTy
 // Settings received via /json/cfg (web server task) that need follow-up work are flagged here and handled by
 // applyPendingConfig() in loop(). Accessed with the JSON buffer locked.
 static uint16_t pendingCfg = 0; // one bit per follow-up (PENDING_*)
-enum : uint16_t { PENDING_2D = 1, PENDING_ALEXA = 2, PENDING_HUE = 4, PENDING_NODES = 8 };
+enum : uint16_t { PENDING_2D = 1, PENDING_ALEXA = 2, PENDING_HUE = 4, PENDING_NODES = 8, PENDING_NTP = 16 };
 #ifndef WLED_DISABLE_2D
 // 2D panels are parked here, so strip.panel is only replaced by the task that also builds the matrix map
 static std::vector<WS2812FX::Panel> pendingPanels;
@@ -428,8 +428,15 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   disablePullUp = !pull;
   JsonArray hw_btn_ins = btn_obj["ins"];
   if (!hw_btn_ins.isNull()) {
-    // deallocate existing button pins
-    for (const auto &button : buttons) PinManager::deallocatePin(button.pin, PinOwner::Button); // does nothing if trying to deallocate a pin with PinOwner != Button
+    // deallocate existing button pins (same as the LED settings form handler in set.cpp)
+    for (const auto &button : buttons) {
+      if (button.pin >= 0 && PinManager::isPinAllocated(button.pin, PinOwner::Button)) {
+        PinManager::deallocatePin(button.pin, PinOwner::Button);
+        #ifdef SOC_TOUCH_VERSION_2 // ESP32 S2 and S3: detach the touch interrupt, it is attached again below for touch buttons
+        if (digitalPinToTouchChannel(button.pin) >= 0) touchDetachInterrupt(button.pin); // if not attached, this does nothing
+        #endif
+      }
+    }
     buttons.clear(); // clear existing buttons
     unsigned s = 0;
     for (JsonObject btn : hw_btn_ins) {
@@ -758,6 +765,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   CJSON(useAMPM, if_ntp[F("ampm")]);
   CJSON(longitude, if_ntp[F("ln")]);
   CJSON(latitude, if_ntp[F("lt")]);
+  if (!fromFS && !if_ntp.isNull()) pendingCfg |= PENDING_NTP;
 
   JsonObject ol = doc[F("ol")];
   CJSON(overlayCurrent ,ol[F("clock")]); // 0
@@ -896,6 +904,12 @@ bool applyPendingConfig() {
   #ifndef WLED_DISABLE_ALEXA
   if (p & PENDING_ALEXA) alexaInit();
   #endif
+  // time settings follow-up, as done by the former /settings/time form handler
+  if (p & PENDING_NTP) {
+    if (ntpEnabled && WLED_CONNECTED && !ntpConnected) ntpConnected = ntpUdp.begin(ntpLocalPort); // start NTP if not already connected
+    ntpLastSyncTime = NTP_NEVER; // force new NTP query
+    calculateSunriseAndSunset(); // location or time zone may have changed
+  }
   return false;
 }
 // AI: end

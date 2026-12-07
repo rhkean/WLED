@@ -510,62 +510,6 @@ void getSettingsJS(byte subPage, Print& settingsScript)
     printSetFormCheckbox(settingsScript,PSTR("MSO"),!irApplyToAllSelected);
   }
 
-  if (subPage == SUBPAGE_TIME)
-  {
-    printSetFormCheckbox(settingsScript,PSTR("NT"),ntpEnabled);
-    printSetFormValue(settingsScript,PSTR("NS"),ntpServerName);
-    printSetFormCheckbox(settingsScript,PSTR("CF"),!useAMPM);
-    printSetFormIndex(settingsScript,PSTR("TZ"),currentTimezone);
-    printSetFormValue(settingsScript,PSTR("UO"),utcOffsetSecs);
-    char tm[32];
-    dtostrf(longitude,4,2,tm);
-    printSetFormValue(settingsScript,PSTR("LN"),tm);
-    dtostrf(latitude,4,2,tm);
-    printSetFormValue(settingsScript,PSTR("LT"),tm);
-    getTimeString(tm);
-    printSetClassElementHTML(settingsScript,PSTR("times"),0,tm);
-    if ((int)(longitude*10.0f) || (int)(latitude*10.0f)) {
-      sprintf_P(tm, PSTR("Sunrise: %02d:%02d Sunset: %02d:%02d"), hour(sunrise), minute(sunrise), hour(sunset), minute(sunset));
-      printSetClassElementHTML(settingsScript,PSTR("times"),1,tm);
-    }
-    printSetFormCheckbox(settingsScript,PSTR("OL"),overlayCurrent);
-    printSetFormValue(settingsScript,PSTR("O1"),overlayMin);
-    printSetFormValue(settingsScript,PSTR("O2"),overlayMax);
-    printSetFormValue(settingsScript,PSTR("OM"),analogClock12pixel);
-    printSetFormCheckbox(settingsScript,PSTR("OS"),analogClockSecondsTrail);
-    printSetFormCheckbox(settingsScript,PSTR("O5"),analogClock5MinuteMarks);
-    printSetFormCheckbox(settingsScript,PSTR("OB"),analogClockSolidBlack);
-
-    printSetFormCheckbox(settingsScript,PSTR("CE"),countdownMode);
-    printSetFormValue(settingsScript,PSTR("CY"),countdownYear);
-    printSetFormValue(settingsScript,PSTR("CI"),countdownMonth);
-    printSetFormValue(settingsScript,PSTR("CD"),countdownDay);
-    printSetFormValue(settingsScript,PSTR("CH"),countdownHour);
-    printSetFormValue(settingsScript,PSTR("CM"),countdownMin);
-    printSetFormValue(settingsScript,PSTR("CS"),countdownSec);
-
-    printSetFormValue(settingsScript,PSTR("A0"),macroAlexaOn);
-    printSetFormValue(settingsScript,PSTR("A1"),macroAlexaOff);
-    printSetFormValue(settingsScript,PSTR("MC"),macroCountdown);
-    printSetFormValue(settingsScript,PSTR("MN"),macroNl);
-    int ii = 0;
-    for (const auto &button : buttons) {
-      settingsScript.printf_P(PSTR("addRow(%d,%d,%d,%d,%d);"), ii++, button.macroButton, button.macroLongPress, button.macroDoublePress, button.type);
-    }
-
-    settingsScript.printf_P(PSTR("maxTimers=%d;"), WLED_MAX_TIMERS);
-    if (timers.empty()) {
-      settingsScript.print(F("addTimerRow();"));
-    } else {
-      for (size_t ti = 0; ti < timers.size(); ti++) {
-        const Timer& timer = timers[ti];
-        settingsScript.printf_P(PSTR("addTimerRow(%d,%d,%d,%d,%d,%d,%d,%d);"),
-                               timer.hour, timer.minute, timer.preset, timer.weekdays,
-                               timer.monthStart, timer.dayStart, timer.monthEnd, timer.dayEnd);
-      }
-    }
-  }
-
   if (subPage == SUBPAGE_SEC)
   {
     byte l = strlen(settingsPIN);
