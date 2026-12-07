@@ -803,9 +803,6 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
       case SUBPAGE_WIFI   : strcpy_P(s, PSTR("WiFi")); strcpy_P(s2, PSTR("Please connect to the new IP (if changed)")); break;
       case SUBPAGE_LEDS   : strcpy_P(s, PSTR("LED")); break;
       case SUBPAGE_SEC    : strcpy_P(s, PSTR("Security")); if (doReboot) strcpy_P(s2, PSTR("Rebooting, please wait ~10 seconds...")); break;
-#ifdef WLED_ENABLE_DMX
-      case SUBPAGE_DMX    : strcpy_P(s, PSTR("DMX")); break;
-#endif
       case SUBPAGE_UM     : strcpy_P(s, PSTR("Usermods")); break;
       case SUBPAGE_PINREQ : strcpy_P(s, correctPIN ? PSTR("PIN accepted") : PSTR("PIN rejected")); break;
       default             : serveMessage(request, 400, F("Not saved"), F("This page saves via /json/cfg"), 254); return; // no form handler for this page

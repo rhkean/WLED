@@ -534,35 +534,6 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
     }
   } break;
 
-  #ifdef WLED_ENABLE_DMX // include only if DMX is enabled
-  case SUBPAGE_DMX: {
-    int t = request->arg(F("PU")).toInt();
-    if (t >= 0  && t <= 63999) e131ProxyUniverse = t;
-
-    t = request->arg(F("CN")).toInt();
-    if (t>0 && t<16) {
-      DMXChannels = t;
-    }
-    t = request->arg(F("CS")).toInt();
-    if (t>0 && t<513) {
-      DMXStart = t;
-    }
-    t = request->arg(F("CG")).toInt();
-    if (t>0 && t<513) {
-      DMXGap = t;
-    }
-    t = request->arg(F("SL")).toInt();
-    if (t>=0 && t < MAX_LEDS) {
-      DMXStartLED = t;
-    }
-    for (int i=0; i<15; i++) {
-      String argname = "CH" + String((i+1));
-      t = request->arg(argname).toInt();
-      DMXFixtureMap[i] = t;
-    }
-  } break;
-  #endif
-
   //USERMODS
   case SUBPAGE_UM: {
     if (!requestJSONBufferLock(JSON_LOCK_SETTINGS)) {

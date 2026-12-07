@@ -843,10 +843,10 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
 
   #ifdef WLED_ENABLE_DMX
   JsonObject dmx = doc["dmx"];
-  CJSON(DMXChannels, dmx[F("chan")]);
-  CJSON(DMXGap,dmx[F("gap")]);
-  CJSON(DMXStart, dmx["start"]);
-  CJSON(DMXStartLED,dmx[F("start-led")]);
+  getRangedJson(DMXChannels, dmx[F("chan")], 1, 15);
+  getRangedJson(DMXGap, dmx[F("gap")], 1, 512);
+  getRangedJson(DMXStart, dmx["start"], 1, 512);
+  getRangedJson(DMXStartLED, dmx[F("start-led")], 0, MAX_LEDS-1);
 
   JsonArray dmx_fixmap = dmx[F("fixmap")];
   for (int i = 0; i < dmx_fixmap.size(); i++) {
@@ -854,7 +854,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
     CJSON(DMXFixtureMap[i],dmx_fixmap[i]);
   }
 
-  CJSON(e131ProxyUniverse, dmx[F("e131proxy")]);
+  getRangedJson(e131ProxyUniverse, dmx[F("e131proxy")], 0, 63999);
   #endif
 
   DEBUG_PRINTLN(F("Starting usermod config."));

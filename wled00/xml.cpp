@@ -534,34 +534,6 @@ void getSettingsJS(byte subPage, Print& settingsScript)
     #endif
   }
 
-  #ifdef WLED_ENABLE_DMX // include only if DMX is enabled
-  if (subPage == SUBPAGE_DMX)
-  {
-    printSetFormValue(settingsScript,PSTR("PU"),e131ProxyUniverse);
-
-    printSetFormValue(settingsScript,PSTR("CN"),DMXChannels);
-    printSetFormValue(settingsScript,PSTR("CG"),DMXGap);
-    printSetFormValue(settingsScript,PSTR("CS"),DMXStart);
-    printSetFormValue(settingsScript,PSTR("SL"),DMXStartLED);
-
-    printSetFormIndex(settingsScript,PSTR("CH1"),DMXFixtureMap[0]);
-    printSetFormIndex(settingsScript,PSTR("CH2"),DMXFixtureMap[1]);
-    printSetFormIndex(settingsScript,PSTR("CH3"),DMXFixtureMap[2]);
-    printSetFormIndex(settingsScript,PSTR("CH4"),DMXFixtureMap[3]);
-    printSetFormIndex(settingsScript,PSTR("CH5"),DMXFixtureMap[4]);
-    printSetFormIndex(settingsScript,PSTR("CH6"),DMXFixtureMap[5]);
-    printSetFormIndex(settingsScript,PSTR("CH7"),DMXFixtureMap[6]);
-    printSetFormIndex(settingsScript,PSTR("CH8"),DMXFixtureMap[7]);
-    printSetFormIndex(settingsScript,PSTR("CH9"),DMXFixtureMap[8]);
-    printSetFormIndex(settingsScript,PSTR("CH10"),DMXFixtureMap[9]);
-    printSetFormIndex(settingsScript,PSTR("CH11"),DMXFixtureMap[10]);
-    printSetFormIndex(settingsScript,PSTR("CH12"),DMXFixtureMap[11]);
-    printSetFormIndex(settingsScript,PSTR("CH13"),DMXFixtureMap[12]);
-    printSetFormIndex(settingsScript,PSTR("CH14"),DMXFixtureMap[13]);
-    printSetFormIndex(settingsScript,PSTR("CH15"),DMXFixtureMap[14]);
-  }
-  #endif
-
   if (subPage == SUBPAGE_UM) //usermods
   {
     appendGPIOinfo(settingsScript);
