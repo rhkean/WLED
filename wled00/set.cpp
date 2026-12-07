@@ -470,119 +470,6 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
     doInitBusses = busesChanged;
   } break;
 
-  //SYNC
-  case SUBPAGE_SYNC: {
-    int t = request->arg(F("UP")).toInt();
-    if (t > 0) udpPort = t;
-    t = request->arg(F("U2")).toInt();
-    if (t > 0) udpPort2 = t;
-
-    #ifndef WLED_DISABLE_ESPNOW
-    useESPNowSync = request->hasArg(F("EN"));
-    #endif
-
-    syncGroups = request->arg(F("GS")).toInt();
-    receiveGroups = request->arg(F("GR")).toInt();
-
-    receiveNotificationBrightness = request->hasArg(F("RB"));
-    receiveNotificationColor = request->hasArg(F("RC"));
-    receiveNotificationEffects = request->hasArg(F("RX"));
-    receiveNotificationPalette = request->hasArg(F("RP"));
-    receiveSegmentOptions = request->hasArg(F("SO"));
-    receiveSegmentBounds = request->hasArg(F("SG"));
-    sendNotifications = request->hasArg(F("SS"));
-    notifyDirect = request->hasArg(F("SD"));
-    notifyButton = request->hasArg(F("SB"));
-    notifyAlexa = request->hasArg(F("SA"));
-    notifyHue = request->hasArg(F("SH"));
-
-    t = request->arg(F("UR")).toInt();
-    if ((t>=0) && (t<30)) udpNumRetries = t;
-
-
-    nodeListEnabled = request->hasArg(F("NL"));
-    if (!nodeListEnabled) Nodes.clear();
-    nodeBroadcastEnabled = request->hasArg(F("NB"));
-
-    receiveDirect = request->hasArg(F("RD")); // UDP realtime
-    useMainSegmentOnly = request->hasArg(F("MO"));
-    realtimeRespectLedMaps = request->hasArg(F("RLM"));
-    e131SkipOutOfSequence = request->hasArg(F("ES"));
-    e131Multicast = request->hasArg(F("EM"));
-    t = request->arg(F("EP")).toInt();
-    if (t > 0) e131Port = t;
-    t = request->arg(F("EU")).toInt();
-    if (t >= 0  && t <= 63999) e131Universe = t;
-    t = request->arg(F("DA")).toInt();
-    if (t >= 0  && t <= 510) DMXAddress = t;
-    t = request->arg(F("XX")).toInt();
-    if (t >= 0  && t <= 150) DMXSegmentSpacing = t;
-    t = request->arg(F("PY")).toInt();
-    if (t >= 0  && t <= 200) e131Priority = t;
-    t = request->arg(F("DM")).toInt();
-    if (t >= DMX_MODE_DISABLED && t <= DMX_MODE_PRESET) DMXMode = t;
-    t = request->arg(F("ET")).toInt();
-    if (t > 99  && t <= 65000) realtimeTimeoutMs = t;
-    arlsForceMaxBri = request->hasArg(F("FB"));
-    arlsDisableGammaCorrection = request->hasArg(F("RG"));
-    t = request->arg(F("WO")).toInt();
-    if (t >= -255  && t <= 255) arlsOffset = t;
-
-#ifdef WLED_ENABLE_DMX_INPUT
-    dmxInputTransmitPin = request->arg(F("IDMT")).toInt();
-    dmxInputReceivePin = request->arg(F("IDMR")).toInt();
-    dmxInputEnablePin = request->arg(F("IDME")).toInt();
-    dmxInputPort = request->arg(F("IDMP")).toInt();
-    if(dmxInputPort <= 0 || dmxInputPort > 2) dmxInputPort = 2;
-#endif
-
-    #ifndef WLED_DISABLE_ALEXA
-    alexaEnabled = request->hasArg(F("AL"));
-    strlcpy(alexaInvocationName, request->arg(F("AI")).c_str(), 33);
-    trimString(alexaInvocationName);
-    t = request->arg(F("AP")).toInt();
-    if (t >= 0 && t <= 9) alexaNumPresets = t;
-    #endif
-
-    #ifndef WLED_DISABLE_MQTT
-    mqttEnabled = request->hasArg(F("MQ"));
-    strlcpy(mqttServer, request->arg(F("MS")).c_str(), MQTT_MAX_SERVER_LEN+1);
-    t = request->arg(F("MQPORT")).toInt();
-    if (t > 0) mqttPort = t;
-    strlcpy(mqttUser, request->arg(F("MQUSER")).c_str(), 41);
-    if (!isAsterisksOnly(request->arg(F("MQPASS")).c_str(), 41)) strlcpy(mqttPass, request->arg(F("MQPASS")).c_str(), 65);
-    strlcpy(mqttClientID, request->arg(F("MQCID")).c_str(), 41);
-    strlcpy(mqttDeviceTopic, request->arg(F("MD")).c_str(), MQTT_MAX_TOPIC_LEN+1);
-    strlcpy(mqttGroupTopic, request->arg(F("MG")).c_str(), MQTT_MAX_TOPIC_LEN+1);
-    buttonPublishMqtt = request->hasArg(F("BM"));
-    retainMqttMsg = request->hasArg(F("RT"));
-    #endif
-
-    #ifndef WLED_DISABLE_HUESYNC
-    for (int i=0;i<4;i++){
-      String a = "H"+String(i);
-      hueIP[i] = request->arg(a).toInt();
-    }
-
-    t = request->arg(F("HL")).toInt();
-    if (t > 0) huePollLightId = t;
-
-    t = request->arg(F("HI")).toInt();
-    if (t > 50) huePollIntervalMs = t;
-
-    hueApplyOnOff = request->hasArg(F("HO"));
-    hueApplyBri = request->hasArg(F("HB"));
-    hueApplyColor = request->hasArg(F("HC"));
-    huePollingEnabled = request->hasArg(F("HP"));
-    hueStoreAllowed = true;
-    reconnectHue();
-    #endif
-
-    t = request->arg(F("BD")).toInt();
-    if (t >= 96 && t <= 15000) serialBaud = t;
-    updateBaudRate(serialBaud *100);
-  } break;
-
   //TIME
   case SUBPAGE_TIME: {
     ntpEnabled = request->hasArg(F("NT"));
@@ -911,9 +798,6 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
   // do not save if factory reset or LED settings (which are saved after LED re-init)
   configNeedsWrite = subPage != SUBPAGE_LEDS && !(subPage == SUBPAGE_SEC && doReboot);
   if (subPage == SUBPAGE_UM) doReboot = request->hasArg(F("RBT")); // prevent race condition on dual core system (set reboot here, after configNeedsWrite has been set)
-  #ifndef WLED_DISABLE_ALEXA
-  if (subPage == SUBPAGE_SYNC) alexaInit();
-  #endif
 }
 
 

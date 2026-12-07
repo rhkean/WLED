@@ -1410,6 +1410,17 @@ void serveJson(AsyncWebServerRequest* request)
       #ifndef WLED_DISABLE_2D
       lDoc["hw"]["led"][F("maxpnl")] = WLED_MAX_PANELS; // build limit for the 2D settings page, not stored in cfg.json
       #endif
+      // read-only values for the Sync settings page, not stored in cfg.json
+      #ifndef WLED_DISABLE_MQTT
+      lDoc["if"]["mqtt"][F("maxtl")] = MQTT_MAX_TOPIC_LEN;
+      lDoc["if"]["mqtt"][F("maxsl")] = MQTT_MAX_SERVER_LEN;
+      #endif
+      #ifndef WLED_DISABLE_HUESYNC
+      lDoc["if"]["hue"][F("err")] = hueError; // runtime status
+      #endif
+      #ifdef WLED_ENABLE_ADALIGHT
+      lDoc["hw"][F("adal")] = true; // Adalight compiled in
+      #endif
       break;
     case json_target::pins:
       serializePins(lDoc); break;

@@ -45,7 +45,7 @@ static constexpr bool validatePinsAndTypes(const unsigned* types, unsigned numTy
 // Settings received via /json/cfg (web server task) that need follow-up work are flagged here and handled by
 // applyPendingConfig() in loop(). Accessed with the JSON buffer locked.
 static uint16_t pendingCfg = 0; // one bit per follow-up (PENDING_*)
-enum : uint16_t { PENDING_2D = 1 };
+enum : uint16_t { PENDING_2D = 1, PENDING_ALEXA = 2, PENDING_HUE = 4, PENDING_NODES = 8 };
 #ifndef WLED_DISABLE_2D
 // 2D panels are parked here, so strip.panel is only replaced by the task that also builds the matrix map
 static std::vector<WS2812FX::Panel> pendingPanels;
@@ -58,6 +58,13 @@ static inline void getStringFromJson(char* dest, const char* src, size_t len, bo
   if (src == nullptr) return;
   strlcpy(dest, src, len);
   if (trim) trimString(dest); // optinal: remove leading and trailing spaces
+}
+
+// sets dest to the JSON value only if it is present and within [minV, maxV]; otherwise dest is unchanged
+template<typename T> static void getRangedJson(T &dest, JsonVariant v, int minV, int maxV) {
+  if (v.isNull()) return;
+  int t = v.as<int>();
+  if (t >= minV && t <= maxV) dest = t;
 }
 
 bool deserializeConfig(JsonObject doc, bool fromFS) {
@@ -635,8 +642,8 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   JsonObject interfaces = doc["if"];
 
   JsonObject if_sync = interfaces["sync"];
-  CJSON(udpPort, if_sync[F("port0")]); // 21324
-  CJSON(udpPort2, if_sync[F("port1")]); // 65506
+  getRangedJson(udpPort,  if_sync[F("port0")], 1, 65535); // 21324
+  getRangedJson(udpPort2, if_sync[F("port1")], 1, 65535); // 65506
 
 #ifndef WLED_DISABLE_ESPNOW
   CJSON(useESPNowSync, if_sync[F("espnow")]);
@@ -660,22 +667,23 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   CJSON(notifyHue, if_sync_send["hue"]);
   CJSON(syncGroups, if_sync_send["grp"]);
   if (if_sync_send[F("twice")]) udpNumRetries = 1; // import setting from 0.13 and earlier
-  CJSON(udpNumRetries, if_sync_send["ret"]);
+  getRangedJson(udpNumRetries, if_sync_send["ret"], 0, 29);
 
   JsonObject if_nodes = interfaces["nodes"];
   CJSON(nodeListEnabled, if_nodes[F("list")]);
   CJSON(nodeBroadcastEnabled, if_nodes[F("bcast")]);
+  if (!fromFS && !if_nodes.isNull()) pendingCfg |= PENDING_NODES;
 
   JsonObject if_live = interfaces["live"];
   CJSON(receiveDirect, if_live["en"]);  // UDP/Hyperion realtime
   CJSON(useMainSegmentOnly, if_live[F("mso")]);
   CJSON(realtimeRespectLedMaps, if_live[F("rlm")]);
-  CJSON(e131Port, if_live["port"]); // 5568
+  getRangedJson(e131Port, if_live["port"], 1, 65535); // 5568
   if (e131Port == DDP_DEFAULT_PORT) e131Port = E131_DEFAULT_PORT; // prevent double DDP port allocation
   CJSON(e131Multicast, if_live[F("mc")]);
 
   JsonObject if_live_dmx = if_live["dmx"];
-  CJSON(e131Universe, if_live_dmx[F("uni")]);
+  getRangedJson(e131Universe, if_live_dmx[F("uni")], 0, 63999);
   CJSON(e131SkipOutOfSequence, if_live_dmx[F("seqskip")]);
   CJSON(DMXAddress, if_live_dmx[F("addr")]);
   if (!DMXAddress || DMXAddress > 510) DMXAddress = 1;
@@ -683,21 +691,21 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   if (DMXSegmentSpacing > 150) DMXSegmentSpacing = 0;
   CJSON(e131Priority, if_live_dmx[F("e131prio")]);
   if (e131Priority > 200) e131Priority = 200;
-  CJSON(DMXMode, if_live_dmx["mode"]);
+  getRangedJson(DMXMode, if_live_dmx["mode"], DMX_MODE_DISABLED, DMX_MODE_PRESET);
 
   tdd = if_live[F("timeout")] | -1;
-  if (tdd >= 0) realtimeTimeoutMs = tdd * 100;
+  if (tdd >= 1 && tdd <= 650) realtimeTimeoutMs = tdd * 100; // 100..65000 ms
 
   #ifdef WLED_ENABLE_DMX_INPUT
     CJSON(dmxInputTransmitPin, if_live_dmx[F("inputRxPin")]);
     CJSON(dmxInputReceivePin, if_live_dmx[F("inputTxPin")]);
     CJSON(dmxInputEnablePin, if_live_dmx[F("inputEnablePin")]);
-    CJSON(dmxInputPort, if_live_dmx[F("dmxInputPort")]);
+    getRangedJson(dmxInputPort, if_live_dmx[F("dmxInputPort")], 1, 2);
   #endif
 
   CJSON(arlsForceMaxBri, if_live[F("maxbri")]);
   CJSON(arlsDisableGammaCorrection, if_live[F("no-gc")]); // false
-  CJSON(arlsOffset, if_live[F("offset")]); // 0
+  getRangedJson(arlsOffset, if_live[F("offset")], -255, 255); // 0
 
 #ifndef WLED_DISABLE_ALEXA
   JsonObject if_va = interfaces["va"];
@@ -705,14 +713,15 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   JsonArray if_va_macros = if_va["macros"];
   CJSON(macroAlexaOn, if_va_macros[0]);
   CJSON(macroAlexaOff, if_va_macros[1]);
-  CJSON(alexaNumPresets, if_va["p"]);
+  getRangedJson(alexaNumPresets, if_va["p"], 0, 9);
+  if (!fromFS && (!if_va.isNull() || !id[F("inv")].isNull())) pendingCfg |= PENDING_ALEXA;
 #endif
 
 #ifndef WLED_DISABLE_MQTT
   JsonObject if_mqtt = interfaces["mqtt"];
   CJSON(mqttEnabled, if_mqtt["en"]);
   getStringFromJson(mqttServer, if_mqtt[F("broker")], MQTT_MAX_SERVER_LEN+1);
-  CJSON(mqttPort, if_mqtt["port"]); // 1883
+  getRangedJson(mqttPort, if_mqtt["port"], 1, 65535); // 1883
   getStringFromJson(mqttUser, if_mqtt[F("user")], 41);
   getStringFromJson(mqttPass, if_mqtt["psk"], 65); //normally not present due to security
   getStringFromJson(mqttClientID, if_mqtt[F("cid")], 41);
@@ -725,7 +734,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
 #ifndef WLED_DISABLE_HUESYNC
   JsonObject if_hue = interfaces["hue"];
   CJSON(huePollingEnabled, if_hue["en"]);
-  CJSON(huePollLightId, if_hue["id"]);
+  getRangedJson(huePollLightId, if_hue["id"], 1, 255);
   tdd = if_hue[F("iv")] | -1;
   if (tdd >= 2) huePollIntervalMs = tdd * 100;
 
@@ -738,6 +747,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
 
   for (unsigned i = 0; i < 4; i++)
     CJSON(hueIP[i], if_hue_ip[i]);
+  if (!fromFS && !if_hue.isNull()) pendingCfg |= PENDING_HUE;
 #endif
 
   JsonObject if_ntp = interfaces[F("ntp")];
@@ -877,6 +887,14 @@ bool applyPendingConfig() {
     strip.makeAutoSegments(true); // geometry changed: force re-creation of segments
     if (save) configNeedsWrite = true; // a save done before this call would have stored the previous panels
   }
+  #endif
+  // network and instance list follow-up, as done by the former /settings/sync form handler
+  if ((p & PENDING_NODES) && !nodeListEnabled) Nodes.clear(); // Nodes is also changed by the UDP handler in loop()
+  #ifndef WLED_DISABLE_HUESYNC
+  if (p & PENDING_HUE) { hueStoreAllowed = true; reconnectHue(); }
+  #endif
+  #ifndef WLED_DISABLE_ALEXA
+  if (p & PENDING_ALEXA) alexaInit();
   #endif
   return false;
 }
