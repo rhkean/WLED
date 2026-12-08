@@ -45,7 +45,7 @@ static constexpr bool validatePinsAndTypes(const unsigned* types, unsigned numTy
 // Settings received via /json/cfg (web server task) that need follow-up work are flagged here and handled by
 // applyPendingConfig() in loop(). Accessed with the JSON buffer locked.
 static uint16_t pendingCfg = 0; // one bit per follow-up (PENDING_*)
-enum : uint16_t { PENDING_2D = 1, PENDING_ALEXA = 2, PENDING_HUE = 4, PENDING_NODES = 8, PENDING_NTP = 16, PENDING_NET = 32, PENDING_SCAN = 64, PENDING_FACTORY = 128 };
+enum : uint16_t { PENDING_2D = 1, PENDING_ALEXA = 2, PENDING_HUE = 4, PENDING_NODES = 8, PENDING_NTP = 16, PENDING_NET = 32, PENDING_SCAN = 64, PENDING_FACTORY = 128, PENDING_IR = 256 };
 #ifndef WLED_DISABLE_2D
 // 2D panels are parked here, so strip.panel is only replaced by the task that also builds the matrix map
 static std::vector<WS2812FX::Panel> pendingPanels;
@@ -531,7 +531,6 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
             DEBUG_PRINTF_P(PSTR("PIN ALLOC error: GPIO%d for analog button #%d is not an analog pin!\n"), pin, s);
             PinManager::deallocatePin(pin, PinOwner::Button);
             pin = -1;
-            continue;
           } else {
             analogReadResolution(12); // see #4040
           }
@@ -541,7 +540,6 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
             DEBUG_PRINTF_P(PSTR("PIN ALLOC error: GPIO%d for touch button #%d is not a touch pin!\n"), pin, s);
             PinManager::deallocatePin(pin, PinOwner::Button);
             pin = -1;
-            continue;
           }          
           //if touch pin, enable the touch interrupt on ESP32 S2 & S3
           #ifdef SOC_TOUCH_VERSION_2    // ESP32 S2 and S3 have a function to check touch state but need to attach an interrupt to do so
@@ -561,14 +559,20 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
             #endif
           }
         }
+      } else pin = -1; // no pin or pin not available
+      if (pin >= 0) {
         JsonArray hw_btn_ins_0_macros = btn["macros"];
         uint8_t press       = hw_btn_ins_0_macros[0] | 0;
         uint8_t longPress   = hw_btn_ins_0_macros[1] | 0;
         uint8_t doublePress = hw_btn_ins_0_macros[2] | 0;
         buttons.emplace_back(pin, type, press, longPress, doublePress); // add button to vector
+      } else {
+        buttons.emplace_back(-1, BTN_TYPE_NONE); // disabled or unusable: keep a placeholder, so the following buttons keep their number (MQTT topic, usermod links)
       }
       if (++s >= WLED_MAX_BUTTONS) break; // max buttons reached
     }
+    while (buttons.size() > 1 && buttons.back().pin < 0) buttons.pop_back(); // placeholders at the end hold no information
+    if (buttons.empty()) buttons.emplace_back(-1, BTN_TYPE_NONE); // keep at least one (disabled) button, as the default setup does
   } else if (fromFS) {
     // new install/missing configuration (button 0 has defaults)
     // relies upon only being called once with fromFS == true, which is currently true.
@@ -604,6 +608,8 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
 
   JsonObject hw_ir = hw["ir"];
   #ifndef WLED_DISABLE_INFRARED
+  const int8_t oldIrPin = irPin;
+  const uint8_t oldIrType = irEnabled;
   int hw_ir_pin = hw_ir["pin"] | -2; // 4
   if (hw_ir_pin > -2) {
     PinManager::deallocatePin(irPin, PinOwner::IR);
@@ -614,6 +620,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
     }
   }
   CJSON(irEnabled, hw_ir["type"]);
+  if (!fromFS && (irPin != oldIrPin || irEnabled != oldIrType)) pendingCfg |= PENDING_IR; // the receiver is started in setup() at boot
   #endif
   CJSON(irApplyToAllSelected, hw_ir["sel"]);
 
@@ -684,8 +691,8 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
   //int hw_status_pin = hw[F("status")]["pin"]; // -1
 
   JsonObject light = doc[F("light")];
-  CJSON(briMultiplier, light[F("scale-bri")]);
-  CJSON(paletteBlend, light[F("pal-mode")]);
+  getRangedJson(briMultiplier, light[F("scale-bri")], 1, 255);
+  getRangedJson(paletteBlend, light[F("pal-mode")], 0, 3);
   CJSON(strip.autoSegments, light[F("aseg")]);
 
   JsonObject light_gc = light["gc"];
@@ -709,20 +716,20 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
   int tdd = light_tr["dur"] | -1;
   if (tdd >= 0) transitionDelay = transitionDelayDefault = tdd * 100;
   strip.setTransition(transitionDelayDefault);
-  CJSON(randomPaletteChangeTime, light_tr[F("rpc")]);
+  getRangedJson(randomPaletteChangeTime, light_tr[F("rpc")], 1, 255);
   CJSON(useHarmonicRandomPalette, light_tr[F("hrp")]);
 
   JsonObject light_nl = light["nl"];
   CJSON(nightlightMode, light_nl["mode"]);
   byte prev = nightlightDelayMinsDefault;
-  CJSON(nightlightDelayMinsDefault, light_nl["dur"]);
+  getRangedJson(nightlightDelayMinsDefault, light_nl["dur"], 1, 255);
   if (nightlightDelayMinsDefault != prev) nightlightDelayMins = nightlightDelayMinsDefault;
 
   CJSON(nightlightTargetBri, light_nl[F("tbri")]);
   CJSON(macroNl, light_nl["macro"]);
 
   JsonObject def = doc["def"];
-  CJSON(bootPreset, def["ps"]);
+  getRangedJson(bootPreset, def["ps"], 0, 250);
   CJSON(turnOnAtBoot, def["on"]); // true
   CJSON(briS, def["bri"]); // 128
 
@@ -1005,6 +1012,10 @@ bool applyPendingConfig() {
   // WiFi settings follow-up, as done by the former /settings/wifi form handler
   if (p & PENDING_SCAN) WiFi.scanDelete(); // band changed: drop scan results of the old band
   if (p & PENDING_NET) forceReconnect = true;
+  #ifndef WLED_DISABLE_INFRARED
+  // IR receiver follow-up, as done by the former /settings/leds form handler
+  if (p & PENDING_IR) { deInitIR(); initIR(); }
+  #endif
   return false;
 }
 // AI: end
