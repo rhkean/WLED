@@ -41,22 +41,6 @@ static void extractPin(Print& settingsScript, const JsonObject &obj, const char 
   }
 }
 
-static void fillWLEDVersion(char *buf, size_t len)
-{
-  if (!buf || len == 0) return;
-
-  snprintf_P(buf,len,PSTR("WLED %s (%d)<br>\\\"%s\\\"<br>(Processor: %s)"),
-    versionString,
-    VERSION,
-    releaseString,
-  #if defined(ARDUINO_ARCH_ESP32)
-    ESP.getChipModel()
-  #else
-    "ESP8266"
-  #endif
-  );
-}
-
 // print used pins by scanning JsonObject (1 level deep)
 static void fillUMPins(Print& settingsScript, const JsonObject &mods)
 {
@@ -393,30 +377,6 @@ void getSettingsJS(byte subPage, Print& settingsScript)
     // AI: end
 #endif    
     printSetFormCheckbox(settingsScript,PSTR("MSO"),!irApplyToAllSelected);
-  }
-
-  if (subPage == SUBPAGE_SEC)
-  {
-    byte l = strlen(settingsPIN);
-    char fpass[l+1]; //fill PIN field with 0000
-    fpass[l] = 0;
-    memset(fpass,'0',l);
-    printSetFormValue(settingsScript,PSTR("PIN"),fpass);
-    printSetFormCheckbox(settingsScript,PSTR("NO"),otaLock);
-    printSetFormCheckbox(settingsScript,PSTR("OW"),wifiLock);
-    printSetFormCheckbox(settingsScript,PSTR("AO"),aOtaEnabled);
-    printSetFormCheckbox(settingsScript,PSTR("SU"),otaSameSubnet);
-    char tmp_buf[128];
-    fillWLEDVersion(tmp_buf,sizeof(tmp_buf));
-    printSetClassElementHTML(settingsScript,PSTR("sip"),0,tmp_buf);
-    settingsScript.printf_P(PSTR("sd=\"%s\";"), serverDescription);
-    //hide settings if not compiled
-    #ifdef WLED_DISABLE_OTA
-    settingsScript.print(F("toggle('OTA');"));  // hide update section
-    #endif
-    #ifndef WLED_ENABLE_AOTA
-    settingsScript.print(F("toggle('aOTA');"));  // hide ArduinoOTA checkbox
-    #endif
   }
 
   if (subPage == SUBPAGE_UM) //usermods

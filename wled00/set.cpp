@@ -320,70 +320,6 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
     doInitBusses = busesChanged;
   } break;
 
-  //SECURITY
-  case SUBPAGE_SEC: {
-    if (request->hasArg(F("RS"))) //complete factory reset
-    {
-      WLED_FS.format();
-      serveMessage(request, 200, F("All Settings erased."), F("Connect to WLED-AP to setup again"),255);
-      doReboot = true; // may reboot immediately on dual-core system (race condition) which is desireable in this case
-    }
-
-    // Check OTA password validation FIRST before processing any other changes
-    bool pwdCorrect = !otaLock; //always allow access if ota not locked
-    if (request->hasArg(F("OP")))
-    {
-      if (otaLock && strcmp(otaPass,request->arg(F("OP")).c_str()) == 0)
-      {
-        // brute force protection: do not unlock even if correct if last save was less than 3 seconds ago
-        if (millis() - lastEditTime > PIN_RETRY_COOLDOWN) pwdCorrect = true;
-      }
-      if (!otaLock && request->arg(F("OP")).length() > 0)
-      {
-        strlcpy(otaPass,request->arg(F("OP")).c_str(), 33); // set new OTA password
-      }
-    }
-
-    // Check if any OTA-related settings are being changed
-    bool otaSettingsChanged = (request->hasArg(F("NO")) != otaLock) ||
-                               (request->hasArg(F("OW")) != wifiLock) ||
-                               #ifndef WLED_DISABLE_OTA
-                               (request->hasArg(F("AO")) != aOtaEnabled) ||
-                               #endif
-                               (request->hasArg(F("SU")) != otaSameSubnet);
-
-    // If OTA is locked and password is incorrect AND user tried to change OTA settings, return error immediately
-    // This must be checked BEFORE any other operations to avoid partial saves
-    if (otaLock && !pwdCorrect && otaSettingsChanged) {
-      serveMessage(request, 401, F("Error"), F("Password incorrect"), 254);
-      return;
-    }
-
-    // Now process other settings changes
-    if (request->hasArg(F("PIN"))) {
-      const char *pin = request->arg(F("PIN")).c_str();
-      unsigned pinLen = strlen(pin);
-      if (pinLen == 4 || pinLen == 0) {
-        unsigned numZeros = 0;
-        for (unsigned i = 0; i < pinLen; i++) numZeros += (pin[i] == '0');
-        if (numZeros < pinLen || pinLen == 0) { // ignore 0000 input (placeholder)
-          strlcpy(settingsPIN, pin, 5);
-        }
-        settingsPIN[4] = 0;
-      }
-    }
-
-    if (pwdCorrect) //allow changes if correct pwd or no ota active
-    {
-      otaLock = request->hasArg(F("NO"));
-      wifiLock = request->hasArg(F("OW"));
-      #ifndef WLED_DISABLE_OTA
-      aOtaEnabled = request->hasArg(F("AO"));
-      #endif
-      otaSameSubnet = request->hasArg(F("SU"));
-    }
-  } break;
-
   //USERMODS
   case SUBPAGE_UM: {
     if (!requestJSONBufferLock(JSON_LOCK_SETTINGS)) {
@@ -523,8 +459,8 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
   }
 
   lastEditTime = millis();
-  // do not save if factory reset or LED settings (which are saved after LED re-init)
-  configNeedsWrite = subPage != SUBPAGE_LEDS && !(subPage == SUBPAGE_SEC && doReboot);
+  // do not save LED settings here (they are saved after LED re-init)
+  configNeedsWrite = subPage != SUBPAGE_LEDS;
   if (subPage == SUBPAGE_UM) doReboot = request->hasArg(F("RBT")); // prevent race condition on dual core system (set reboot here, after configNeedsWrite has been set)
 }
 

@@ -1444,6 +1444,8 @@ void serveJson(AsyncWebServerRequest* request)
       #ifndef WLED_DISABLE_ESPNOW
       lDoc["nw"][F("lastrem")] = last_signal_src; // last seen ESP-NOW remote, "" = none
       #endif
+      // read-only value for the Security settings page, not stored in cfg.json
+      lDoc["ota"][F("pinset")] = strlen(settingsPIN) > 0; // whether a settings PIN is set; never the PIN or its length
       break;
     case json_target::pins:
       serializePins(lDoc); break;

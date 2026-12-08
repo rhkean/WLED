@@ -206,7 +206,7 @@ function lJ(cb, u="/json/cfg") { // load JSON from u, pass parsed object to cb
 }
 function pJ(o, cb, u="/json/cfg") { // POST object o to u, show result, cb(ok)
 	fetch(getURL(u), {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(o)})
-	.then(r => { showToast(r.ok ? "Settings saved" : "Save failed: " + r.status, !r.ok); cb?.(r.ok); })
+	.then(r => { showToast(r.ok ? "Settings saved" : "Save failed: " + r.status, !r.ok); cb?.(r.ok, r.status); })
 	.catch(() => { showToast("Save failed", true); cb?.(false); });
 }
 // AI: end

@@ -42,7 +42,7 @@ bool restoreConfig();
 bool verifyConfig();
 bool configBackupExists();
 void resetConfig();
-bool deserializeConfig(JsonObject doc, bool fromFS = false);
+bool deserializeConfig(JsonObject doc, bool fromFS = false, bool *denied = nullptr); // denied: set if a runtime update was rejected (OTA lock)
 bool applyPendingConfig();
 bool deserializeConfigFromFS();
 bool deserializeConfigSec();

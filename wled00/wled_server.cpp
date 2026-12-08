@@ -460,7 +460,13 @@ void initServer()
         return;
       }
       lastEditTime = millis(); // authorized settings change: restart the PIN timeout, same as /settings POST
-      verboseResponse = deserializeConfig(root); //use verboseResponse to determine whether cfg change should be saved immediately
+      bool denied = false;
+      verboseResponse = deserializeConfig(root, false, &denied); //use verboseResponse to determine whether cfg change should be saved immediately
+      if (denied) { // OTA-protected settings without the correct OTA password: nothing was applied
+        releaseJSONBufferLock();
+        serveJsonError(request, 401, ERR_DENIED);
+        return;
+      }
     }
     releaseJSONBufferLock();
 
@@ -801,7 +807,6 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
 
     switch (subPage) {
       case SUBPAGE_LEDS   : strcpy_P(s, PSTR("LED")); break;
-      case SUBPAGE_SEC    : strcpy_P(s, PSTR("Security")); if (doReboot) strcpy_P(s2, PSTR("Rebooting, please wait ~10 seconds...")); break;
       case SUBPAGE_UM     : strcpy_P(s, PSTR("Usermods")); break;
       case SUBPAGE_PINREQ : strcpy_P(s, correctPIN ? PSTR("PIN accepted") : PSTR("PIN rejected")); break;
       default             : serveMessage(request, 400, F("Not saved"), F("This page saves via /json/cfg"), 254); return; // no form handler for this page
@@ -814,7 +819,7 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
     } else {
       if (!s2[0]) strcpy_P(s2, s_redirecting);
 
-      bool redirectAfter9s = (subPage == SUBPAGE_WIFI || ((subPage == SUBPAGE_SEC || subPage == SUBPAGE_UM) && doReboot));
+      bool redirectAfter9s = (subPage == SUBPAGE_UM && doReboot);
       serveMessage(request, (!pinRequired ? 200 : 401), s, s2, redirectAfter9s ? 129 : (!pinRequired ? 1 : 3));
       return;
     }
