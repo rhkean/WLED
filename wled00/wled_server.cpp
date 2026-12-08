@@ -794,13 +794,12 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
       serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_redirecting), 123);
       return;
     }
-    if (subPage != SUBPAGE_WIFI || !(wifiLock && otaLock)) handleSettingsSet(request, subPage);
+    handleSettingsSet(request, subPage);
 
     char s[32];
     char s2[45] = "";
 
     switch (subPage) {
-      case SUBPAGE_WIFI   : strcpy_P(s, PSTR("WiFi")); strcpy_P(s2, PSTR("Please connect to the new IP (if changed)")); break;
       case SUBPAGE_LEDS   : strcpy_P(s, PSTR("LED")); break;
       case SUBPAGE_SEC    : strcpy_P(s, PSTR("Security")); if (doReboot) strcpy_P(s2, PSTR("Rebooting, please wait ~10 seconds...")); break;
       case SUBPAGE_UM     : strcpy_P(s, PSTR("Usermods")); break;

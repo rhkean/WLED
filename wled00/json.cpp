@@ -1434,6 +1434,16 @@ void serveJson(AsyncWebServerRequest* request)
           lDoc["if"][F("ntp")][F("sunset")] = tm;
         }
       }
+      // read-only values for the WiFi settings page, not stored in cfg.json
+      lDoc["nw"][F("max")] = WLED_MAX_WIFI_COUNT;
+      lDoc["nw"][F("curip")] = WLEDNetwork.isConnected() ? WLEDNetwork.localIP().toString() : String(); // "" = not connected
+      #if defined(ARDUINO_ARCH_ESP32) && defined(WLED_USE_ETHERNET)
+      lDoc["nw"][F("eth")] = WLEDNetwork.isConnected() && WLEDNetwork.isEthernet();
+      #endif
+      lDoc["ap"][F("curip")] = WiFi.softAPIP()[0] != 0 ? WiFi.softAPIP().toString() : String(); // "" = AP not active
+      #ifndef WLED_DISABLE_ESPNOW
+      lDoc["nw"][F("lastrem")] = last_signal_src; // last seen ESP-NOW remote, "" = none
+      #endif
       break;
     case json_target::pins:
       serializePins(lDoc); break;
