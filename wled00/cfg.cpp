@@ -45,12 +45,14 @@ static constexpr bool validatePinsAndTypes(const unsigned* types, unsigned numTy
 // Settings received via /json/cfg (web server task) that need follow-up work are flagged here and handled by
 // applyPendingConfig() in loop(). Accessed with the JSON buffer locked.
 static uint16_t pendingCfg = 0; // one bit per follow-up (PENDING_*)
-enum : uint16_t { PENDING_2D = 1, PENDING_ALEXA = 2, PENDING_HUE = 4, PENDING_NODES = 8, PENDING_NTP = 16, PENDING_NET = 32, PENDING_SCAN = 64, PENDING_FACTORY = 128, PENDING_IR = 256 };
+enum : uint16_t { PENDING_2D = 1, PENDING_ALEXA = 2, PENDING_HUE = 4, PENDING_NODES = 8, PENDING_NTP = 16, PENDING_NET = 32, PENDING_SCAN = 64, PENDING_FACTORY = 128, PENDING_IR = 256, PENDING_BUS = 512 };
+static bool pendingSave = false; // request's "sv" choice, for follow-ups that save after their work (2D, buses)
+// LED buses are parked here, so busConfigs is only used by the task that also re-creates the buses
+static std::vector<BusConfig> pendingBuses;
 #ifndef WLED_DISABLE_2D
 // 2D panels are parked here, so strip.panel is only replaced by the task that also builds the matrix map
 static std::vector<WS2812FX::Panel> pendingPanels;
 static bool pendingIsMatrix = false;
-static bool pendingSave = false; // request's "sv" choice
 #endif
 
 // FNV-1a hash step over len bytes (32-bit FNV prime 16777619; offset basis 2166136261 is the start value in reconnectHash())
@@ -332,7 +334,11 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
 
   DEBUG_PRINTF_P(PSTR("Heap before buses: %d\n"), getFreeHeapSize());
   JsonArray ins = hw_led["ins"];
+  bool busesParked = false;
   if (!ins.isNull()) {
+    // at boot fill busConfigs directly, otherwise park the buses for applyPendingConfig() in loop()
+    std::vector<BusConfig> &busList = fromFS ? busConfigs : pendingBuses;
+    if (!fromFS) pendingBuses.clear(); // a request not yet taken over by loop() is replaced
     int s = 0;  // bus iterator
     for (JsonObject elm : ins) {
       if (s >= WLED_MAX_BUSSES) break; // only counts physical buses
@@ -366,8 +372,8 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
 
       String host = elm[F("text")] | String();
       uint8_t bsf = (uint8_t)(elm[F("bsf")] | 100);
-      busConfigs.emplace_back(ledType, pins, start, length);
-      BusConfig& bc = busConfigs.back();
+      busList.emplace_back(ledType, pins, start, length);
+      BusConfig& bc = busList.back();
       bc.colorOrder = colorOrder;
       bc.reversed = reversed;
       bc.skipAmount = skipFirst;
@@ -398,8 +404,15 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
         bc.channels.trst = elm["crst"] | 300;
       }
       resolveBusConfigLayout(bc); // fill the wire layout from type + color order unless custom
-      doInitBusses = true;  // finalization done in beginStrip()
       if (!Bus::isVirtual(ledType)) s++; // have as many virtual buses as you want
+    }
+    if (!busList.empty()) {
+      if (fromFS) doInitBusses = true; // finalization done in beginStrip()
+      else {
+        busesParked = true;
+        pendingSave = doc["sv"] | true;
+        pendingCfg |= PENDING_BUS;
+      }
     }
   } else if (fromFS) {
     //if busses failed to load, add default (fresh install, FS issue, ...)
@@ -959,7 +972,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
   if (fromFS) return needsSave;
   // if from /json/cfg
   doReboot = doc[F("rb")] | doReboot;
-  if (doInitBusses) return false; // no save needed, will do after bus init in wled.cpp loop
+  if (busesParked) return false; // saved after the bus re-init in applyPendingConfig(), if "sv" allows it
   return (doc["sv"] | true);
 }
 
@@ -972,8 +985,13 @@ bool applyPendingConfig() {
   if (!requestJSONBufferLock(JSON_LOCK_CFG_DES)) return true;
   uint16_t p = pendingCfg; // copy while locked: a new request may set flags after release
   pendingCfg = 0;
-  #ifndef WLED_DISABLE_2D
   bool save = pendingSave;
+  if (p & PENDING_BUS) {
+    busConfigs.swap(pendingBuses); // busConfigs is empty here: finalizeInit() clears it after use
+    pendingBuses.clear();
+    pendingBuses.shrink_to_fit();
+  }
+  #ifndef WLED_DISABLE_2D
   if (p & PENDING_2D) {
     strip.isMatrix = pendingIsMatrix;
     strip.panel.swap(pendingPanels);
@@ -987,6 +1005,10 @@ bool applyPendingConfig() {
     configNeedsWrite = false; // don't write the old settings back before the reboot
     doReboot = true;
     return false;
+  }
+  if (p & PENDING_BUS) { // before the 2D follow-up below, which needs the new buses
+    reinitBusses();
+    if (save) configNeedsWrite = true; // the config is written from the buses, so only after they are re-created
   }
   #ifndef WLED_DISABLE_2D
   if (p & PENDING_2D) {
