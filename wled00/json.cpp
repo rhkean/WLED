@@ -1110,6 +1110,8 @@ void serializeNodes(JsonObject root)
 void serializePins(JsonObject root)
 {
   JsonArray pins = root.createNestedArray(F("pins"));
+  const uint64_t umPins = getConfiguredUMPins(root.createNestedObject("um")); // I2C/SPI and usermod settings pins
+  root.remove("um"); // scratch object only, not part of the response
   #ifdef ESP8266
   constexpr int ENUM_PINS = WLED_NUM_PINS; // GPIO0-16 (A0 (17) is analog input only and always assigned to any analog input, even if set "unused") TODO: can currently not be handled
   #else
@@ -1126,11 +1128,13 @@ void serializePins(JsonObject root)
     pinObj["p"] = gpio;  // pin number
 
     // Pin capabilities
-    // Touch capability is provided by appendGPIOinfo() via d.touch
     uint8_t caps = 0;
 
     #ifdef ARDUINO_ARCH_ESP32
     if (PinManager::isAnalogPin(gpio)) caps |= PIN_CAP_ADC;
+    #if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)
+    if (digitalPinToTouchChannel(gpio) >= 0) caps |= PIN_CAP_TOUCH;
+    #endif
 
     // PWM on all ESP32 variants: all output pins can use ledc PWM so this is redundant
     //if (canOutput) caps |= PIN_CAP_PWM;
@@ -1232,6 +1236,10 @@ void serializePins(JsonObject root)
         pinObj["m"] = 1;  // mode: output
         pinObj["s"] = digitalRead(gpio);  // read state from hardware (digitalRead returns output state for output pins)
       }
+    }
+    else if (umPins & (1ULL << gpio)) { // in the I2C/SPI or a usermod's settings, but not allocated (usermod disabled or not using PinManager)
+      pinObj["o"] = static_cast<uint8_t>(PinOwner::UM_Unspecified);
+      pinObj["n"] = F("Usermod");
     }
   }
 }

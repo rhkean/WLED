@@ -624,5 +624,6 @@ void sendDataWs(AsyncWebSocketClient * client = nullptr);
 //xml.cpp
 void XML_response(Print& dest);
 void getSettingsJS(byte subPage, Print& dest);
+uint64_t getConfiguredUMPins(JsonObject tmp);
 
 #endif
