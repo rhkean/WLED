@@ -1122,6 +1122,7 @@ static void serializeLedLimits(JsonObject root)
   root[F("maxbb")]    = WLED_MAX_BB_CHANNELS;          // bit-bang outputs
   root[F("maxana")]   = WLED_MAX_ANALOG_CHANNELS;      // analog (PWM) outputs
   root[F("dma")]      = WLEDpixelBus::DEFAULT_DMA_BUFFER_SIZE; // default DMA buffer size (bytes)
+  root[F("pwmfreq")]  = WLED_PWM_FREQ;                 // PWM base frequency (Hz); "Clock" options are x1/2, x2/3, x1, x2, x10/3
   serializeLEDTypes(root.createNestedArray(F("types"))); // details of a type: GET /json/ledlimits?type=<id>
 }
 // AI: end
