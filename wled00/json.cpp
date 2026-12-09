@@ -1474,6 +1474,14 @@ void serveJson(AsyncWebServerRequest* request)
       #endif
       // read-only value for the Security settings page, not stored in cfg.json
       lDoc["ota"][F("pinset")] = strlen(settingsPIN) > 0; // whether a settings PIN is set; never the PIN or its length
+      // read-only value for the LED settings page, not stored in cfg.json
+      #ifndef WLED_DISABLE_INFRARED
+      {
+        char irCode[11] = ""; // "" = nothing received yet
+        if (lastIRCode != 0) snprintf_P(irCode, sizeof(irCode), PSTR("0x%lX"), (unsigned long)lastIRCode);
+        lDoc["hw"]["ir"][F("last")] = irCode; // last received IR code, needed to write ir.json for an unknown remote
+      }
+      #endif
       break;
     case json_target::pins:
       serializePins(lDoc); break;
