@@ -406,13 +406,10 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
       resolveBusConfigLayout(bc); // fill the wire layout from type + color order unless custom
       if (!Bus::isVirtual(ledType)) s++; // have as many virtual buses as you want
     }
-    if (!busList.empty()) {
-      if (fromFS) doInitBusses = true; // finalization done in beginStrip()
-      else {
-        busesParked = true;
-        pendingSave = doc["sv"] | true;
-        pendingCfg |= PENDING_BUS;
-      }
+    if (!busList.empty() && !fromFS) { // at boot the buses are created in beginStrip()
+      busesParked = true;
+      pendingSave = doc["sv"] | true;
+      pendingCfg |= PENDING_BUS;
     }
   } else if (fromFS) {
     //if busses failed to load, add default (fresh install, FS issue, ...)
@@ -495,8 +492,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
       if (Bus::isPWM(dataType) || Bus::isOnOff(dataType)) count = 1;
       busConfigs.emplace_back(dataType, defPin, start, count);
       busConfigs.back().colorOrder = DEFAULT_LED_COLOR_ORDER;
-      resolveBusConfigLayout(busConfigs.back());
-      doInitBusses = true;  // finalization done in beginStrip()
+      resolveBusConfigLayout(busConfigs.back()); // buses are created in beginStrip()
     }
   }
   if (hw_led["rev"] && BusManager::getNumBusses()) BusManager::getBus(0)->setReversed(true); //set 0.11 global reversed setting for first bus

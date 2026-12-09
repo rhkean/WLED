@@ -806,7 +806,6 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
     char s2[45] = "";
 
     switch (subPage) {
-      case SUBPAGE_LEDS   : strcpy_P(s, PSTR("LED")); break;
       case SUBPAGE_UM     : strcpy_P(s, PSTR("Usermods")); break;
       case SUBPAGE_PINREQ : strcpy_P(s, correctPIN ? PSTR("PIN accepted") : PSTR("PIN rejected")); break;
       default             : serveMessage(request, 400, F("Not saved"), F("This page saves via /json/cfg"), 254); return; // no form handler for this page

@@ -506,7 +506,6 @@ namespace BusManager {
     for (const auto &bus : busses) if (!(bus->isVirtual() && onlyPhysical)) len += bus->getLength();
     return len;
   }
-  void           printLEDTypesJSON(Print& dest);
   ColorOrderMap& getColorOrderMap();
 };
 #endif

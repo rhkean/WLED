@@ -246,13 +246,6 @@ void WLED::loop()
     heapTime = (uint16_t)millis();
   }
 
-  //LED settings have been saved, re-init busses
-  //This code block causes severe FPS drop on ESP32 with the original "if (busConfigs[0] != nullptr)" conditional. Investigate!
-  if (doInitBusses) {
-    doInitBusses = false;
-    reinitBusses();
-    configNeedsWrite = true;
-  }
   bool cfgPending = applyPendingConfig(); // follow-up for settings received via /json/cfg; effects can't be running here (loop context)
   if (loadLedmap >= 0) {
     strip.deserializeMap(loadLedmap);
@@ -282,7 +275,7 @@ void WLED::loop()
   }
 #endif
 
-  if (doReboot && !cfgPending && (!doInitBusses || !configNeedsWrite)) // if busses have to be inited & saved, or /json/cfg follow-up is pending, wait until next iteration
+  if (doReboot && !cfgPending) // if a /json/cfg follow-up is pending, wait until next iteration
     reset();
 
 // DEBUG serial logging (every 30s)
@@ -673,7 +666,6 @@ void WLED::beginStrip()
   strip.finalizeInit(); // busses created during deserializeConfig() if config existed
   strip.makeAutoSegments();
   strip.setBrightness(0);
-  doInitBusses = false;
 
   // init offMode and relay
   offMode = false;   // init to on state to allow proper relay init
