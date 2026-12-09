@@ -205,9 +205,14 @@ function jF(o, r, e=d.Sf) { // JSON to form: fills fields in e from object o (pa
 function lJ(cb, u="/json/cfg") { // load JSON from u, pass parsed object to cb
 	fetch(getURL(u)).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(cb).catch(x => showToast("Loading failed: " + x, true));
 }
-function pJ(o, cb, u="/json/cfg") { // POST object o to u, show result, cb(ok)
+// 401 = the settings PIN has expired (15 minutes): ask for it and send o again with it ("pin" unlocks before the change is applied)
+function pJ(o, cb, u="/json/cfg") { // POST object o to u, show result, cb(ok, status)
 	fetch(getURL(u), {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(o)})
-	.then(r => { showToast(r.ok ? "Settings saved" : "Save failed: " + r.status, !r.ok); cb?.(r.ok, r.status); })
+	.then(r => {
+		if (r.status == 401 && (o.pin = prompt("Settings PIN required (locked after 15 minutes). Enter PIN to save:"))) return pJ(o, cb, u);
+		delete o.pin;
+		showToast(r.ok ? "Settings saved" : "Save failed: " + r.status, !r.ok); cb?.(r.ok, r.status);
+	})
 	.catch(() => { showToast("Save failed", true); cb?.(false); });
 }
 // AI: end

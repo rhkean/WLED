@@ -47,8 +47,8 @@
 				if (!(i.opt & 1)) toggle('OTA'); // web OTA not built in
 			}, "/json/info");
 		}
-		// pJ() callback: 401 = OTA-protected change without the correct OTA password
-		function pwErr(ok, s) { if (s == 401) showToast("OTA password incorrect", true); }
+		// pJ() callback: 403 = OTA-protected change without the correct OTA password
+		function pwErr(ok, s) { if (s == 403) showToast("OTA password incorrect", true); }
 		function Save() {
 			let o = fJ();
 			if (gId("RS").checked) { // factory reset: nothing else is applied

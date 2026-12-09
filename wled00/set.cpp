@@ -9,13 +9,6 @@
 static byte presetCycMin = 1;
 static byte presetCycMax = 5;
 
-//called upon POST settings form submit: only the settings PIN request uses a form, all settings pages save via /json/cfg
-void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
-{
-  if (subPage == SUBPAGE_PINREQ) checkSettingsPIN(request->arg(F("PIN")).c_str());
-}
-
-
 //HTTP API request parser
 bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
 {

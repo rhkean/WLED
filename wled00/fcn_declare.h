@@ -299,7 +299,6 @@ void handleWiZdata(uint8_t *incomingData, size_t len);
 void handleRemote();
 
 //set.cpp
-void handleSettingsSet(AsyncWebServerRequest *request, byte subPage);
 bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply=true);
 
 //wled.cpp
@@ -617,7 +616,7 @@ void updateBaudRate(uint32_t rate);
 void initServer();
 void serveMessage(AsyncWebServerRequest* request, uint16_t code, const String& headl, const String& subl="", byte optionT=255);
 void serveJsonError(AsyncWebServerRequest* request, uint16_t code, uint16_t error);
-void serveSettings(AsyncWebServerRequest* request, bool post = false);
+void serveSettings(AsyncWebServerRequest* request);
 void serveSettingsJS(AsyncWebServerRequest* request);
 
 //ws.cpp

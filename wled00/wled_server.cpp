@@ -410,10 +410,6 @@ void initServer()
     doReboot = true;
   });
 
-  server.on(F("/settings"), HTTP_POST, [](AsyncWebServerRequest *request){
-    serveSettings(request, true);
-  });
-
   const static char _json[] PROGMEM = "/json";
   server.on(FPSTR(_json), HTTP_GET, [](AsyncWebServerRequest *request){
     serveJson(request);
@@ -423,8 +419,8 @@ void initServer()
     bool verboseResponse = false;
     bool isConfig = false;
 
-    if (request->url().indexOf(F("cfg")) > -1 && !inLocalSubnet(request->client()->remoteIP())) { // same restriction as /settings POST
-      serveJsonError(request, 401, ERR_DENIED);
+    if (request->url().indexOf(F("cfg")) > -1 && !inLocalSubnet(request->client()->remoteIP())) { // settings changes only from the local subnet
+      serveJsonError(request, 403, ERR_DENIED);
       return;
     }
 
@@ -459,12 +455,12 @@ void initServer()
         serveJsonError(request, 401, ERR_DENIED);
         return;
       }
-      lastEditTime = millis(); // authorized settings change: restart the PIN timeout, same as /settings POST
+      lastEditTime = millis(); // authorized settings change: restart the PIN timeout
       bool denied = false;
       verboseResponse = deserializeConfig(root, false, &denied); //use verboseResponse to determine whether cfg change should be saved immediately
       if (denied) { // OTA-protected settings without the correct OTA password: nothing was applied
         releaseJSONBufferLock();
-        serveJsonError(request, 401, ERR_DENIED);
+        serveJsonError(request, 403, ERR_DENIED); // 401 means "settings PIN required" (the page asks for it)
         return;
       }
     }
@@ -755,8 +751,8 @@ void serveSettingsJS(AsyncWebServerRequest* request)
 }
 
 
-void serveSettings(AsyncWebServerRequest* request, bool post) {
-  byte subPage = 0, originalSubPage = 0;
+void serveSettings(AsyncWebServerRequest* request) {
+  byte subPage = 0;
   const String& url = request->url();
 
   if (url.indexOf("sett") >= 0) {
@@ -783,33 +779,12 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
   else subPage = SUBPAGE_WELCOME;
 
   bool pinRequired = !correctPIN && strlen(settingsPIN) > 0 && (subPage > (WLED_WIFI_CONFIGURED ? SUBPAGE_MENU : SUBPAGE_WIFI) && subPage < SUBPAGE_LOCK);
-  if (pinRequired) {
-    originalSubPage = subPage;
-    subPage = SUBPAGE_PINREQ; // require PIN
-  }
+  if (pinRequired) subPage = SUBPAGE_PINREQ; // require PIN (the PIN page sends it via /json/cfg, then reloads)
 
-  // if OTA locked or too frequent PIN entry requests fail hard
-  if ((subPage == SUBPAGE_WIFI && wifiLock && otaLock) || (post && pinRequired && millis()-lastEditTime < PIN_RETRY_COOLDOWN))
+  // if OTA locked fail hard
+  if (subPage == SUBPAGE_WIFI && wifiLock && otaLock)
   {
     serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_ota), 254); return;
-  }
-
-  if (post) { //settings/set POST request, saving
-    IPAddress client = request->client()->remoteIP();
-    if (!inLocalSubnet(client)) { // includes same subnet check
-      serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_redirecting), 123);
-      return;
-    }
-    if (subPage != SUBPAGE_PINREQ) { // settings pages save via /json/cfg
-      serveMessage(request, 400, F("Not saved"), F("This page saves via /json/cfg"), 254);
-      return;
-    }
-    handleSettingsSet(request, subPage);
-    if (!correctPIN) {
-      serveMessage(request, 401, F("PIN rejected"), FPSTR(s_redirecting), 3);
-      return;
-    }
-    subPage = originalSubPage; // on correct PIN load settings page the user intended
   }
 
   int code = 200;
