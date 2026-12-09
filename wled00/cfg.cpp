@@ -1318,7 +1318,7 @@ void serializeConfig(JsonObject root) {
 
   // button(s)
   JsonObject hw_btn = hw.createNestedObject("btn");
-  setConfigValue(hw_btn, "max", WLED_MAX_BUTTONS); // just information about max number of buttons (not actually used)
+  setConfigValue(hw_btn, "max", WLED_MAX_BUTTONS); // max number of buttons (read-only, used by the LED settings page)
   setConfigValue(hw_btn, F("pull"), !disablePullUp);
   JsonArray hw_btn_ins = hw_btn.createNestedArray("ins");
 
