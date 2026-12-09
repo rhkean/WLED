@@ -177,16 +177,17 @@ function showToast(text, error = false) {
 // Optional data-s="n" on a number field: the form shows the stored value multiplied by n (e.g. ms in form, 1/10 s in cfg).
 // Password fields: secrets are never sent to the client, only their length as "pskl" in the same object. jF() fills a
 // placeholder of that length, and fJ() leaves the field out while it still holds the placeholder (stored secret is kept).
+// Hidden fields are skipped. A name ending in "[]" may repeat: its values are appended to an array in page order (Usermods page).
 function fJ(r, e=d.Sf, o={}) { // form to JSON: builds into (and returns) o
 	e.querySelectorAll("[name]").forEach(i => {
-		let t = i.type, v = i.value;
-		if (i.disabled || !t || /^(button|submit|reset|file)$/.test(t) || (t == "password" && v === (i.dataset.p ?? ""))) return;
+		let t = i.type, v = i.value, a = i.name.endsWith("[]"); // "name[]": repeated field, values are appended to an array
+		if (i.disabled || !t || /^(button|submit|reset|file|hidden)$/.test(t) || (t == "password" && v === (i.dataset.p ?? ""))) return;
 		if (t == "checkbox") v = i.checked;
 		else if (i.tagName == "SELECT" && /^(true|false)$/.test(v)) v = v == "true";
 		else if (t == "number" || t == "range" || (i.tagName == "SELECT" && isN(v))) { if (v === "") return; v = i.dataset.s ? Math.round(v / i.dataset.s) : +v; }
-		let p = (r ? r + ":" : "") + i.name, k = p.split(":"), b = o;
-		for (let j = 0; j < k.length-1; j++) b = b[k[j]] ??= isN(k[j+1]) ? [] : {};
-		b[k[k.length-1]] = v;
+		let p = (r ? r + ":" : "") + i.name.replace(/\[\]$/, ""), k = p.split(":"), b = o, l = k.pop();
+		for (let j = 0; j < k.length; j++) b = b[k[j]] ??= isN(k[j+1] ?? l) ? [] : {};
+		a ? (b[l] ??= []).push(v) : b[l] = v;
 	});
 	return o;
 }
