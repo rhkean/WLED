@@ -180,6 +180,10 @@ void initIR();
 void deInitIR();
 void handleIR();
 
+//bus_manager.cpp
+void serializeLEDTypes(JsonArray arr);
+void serializeLEDTypeDetails(int id, JsonObject root);
+
 //json.cpp
 #include "ESPAsyncWebServer.h"
 #include "src/dependencies/json/ArduinoJson-v6.h"
