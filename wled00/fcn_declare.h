@@ -42,7 +42,9 @@ bool restoreConfig();
 bool verifyConfig();
 bool configBackupExists();
 void resetConfig();
-bool deserializeConfig(JsonObject doc, bool fromFS = false);
+bool deserializeConfig(JsonObject doc, bool fromFS = false, bool *denied = nullptr); // denied: set if a runtime update was rejected (OTA lock)
+bool applyPendingConfig();
+void reinitBusses();
 bool deserializeConfigFromFS();
 bool deserializeConfigSec();
 void serializeConfig(JsonObject doc);
@@ -178,6 +180,10 @@ void initIR();
 void deInitIR();
 void handleIR();
 
+//bus_manager.cpp
+void serializeLEDTypes(JsonArray arr);
+void serializeLEDTypeDetails(int id, JsonObject root);
+
 //json.cpp
 #include "ESPAsyncWebServer.h"
 #include "src/dependencies/json/ArduinoJson-v6.h"
@@ -293,8 +299,6 @@ void handleWiZdata(uint8_t *incomingData, size_t len);
 void handleRemote();
 
 //set.cpp
-bool isAsterisksOnly(const char* str, byte maxLen);
-void handleSettingsSet(AsyncWebServerRequest *request, byte subPage);
 bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply=true);
 
 //wled.cpp
@@ -457,7 +461,6 @@ size_t printSetFormIndex(Print& settingsScript, const char* key, int index);
 size_t printSetClassElementHTML(Print& settingsScript, const char* key, const int index, const char* val);
 void getWLEDhostname(char* hostname, size_t maxLen, bool preferMDNS=false); // maxLen = hostname buffer size including \0; if preferMDNSname=true, use mdns name (sanitized)
 void prepareHostname(char* hostname, size_t maxLen);                        // legacy function - not recommended for new code
-[[gnu::pure]] bool isAsterisksOnly(const char* str, byte maxLen);
 uint32_t utf8_decode(const char *s, uint8_t *len);
 size_t utf8_strlen(const char *s);
 bool requestJSONBufferLock(uint8_t moduleID=JSON_LOCK_UNKNOWN);
@@ -613,7 +616,7 @@ void updateBaudRate(uint32_t rate);
 void initServer();
 void serveMessage(AsyncWebServerRequest* request, uint16_t code, const String& headl, const String& subl="", byte optionT=255);
 void serveJsonError(AsyncWebServerRequest* request, uint16_t code, uint16_t error);
-void serveSettings(AsyncWebServerRequest* request, bool post = false);
+void serveSettings(AsyncWebServerRequest* request);
 void serveSettingsJS(AsyncWebServerRequest* request);
 
 //ws.cpp
@@ -624,5 +627,6 @@ void sendDataWs(AsyncWebSocketClient * client = nullptr);
 //xml.cpp
 void XML_response(Print& dest);
 void getSettingsJS(byte subPage, Print& dest);
+uint64_t getConfiguredUMPins(JsonObject tmp);
 
 #endif

@@ -410,10 +410,6 @@ void initServer()
     doReboot = true;
   });
 
-  server.on(F("/settings"), HTTP_POST, [](AsyncWebServerRequest *request){
-    serveSettings(request, true);
-  });
-
   const static char _json[] PROGMEM = "/json";
   server.on(FPSTR(_json), HTTP_GET, [](AsyncWebServerRequest *request){
     serveJson(request);
@@ -422,6 +418,11 @@ void initServer()
   AsyncCallbackJsonWebHandler* handler = new AsyncCallbackJsonWebHandler(FPSTR(_json), [](AsyncWebServerRequest *request) {
     bool verboseResponse = false;
     bool isConfig = false;
+
+    if (request->url().indexOf(F("cfg")) > -1 && !inLocalSubnet(request->client()->remoteIP())) { // settings changes only from the local subnet
+      serveJsonError(request, 403, ERR_DENIED);
+      return;
+    }
 
     if (!requestJSONBufferLock(JSON_LOCK_SERVER)) {
       request->deferResponse();
@@ -454,7 +455,14 @@ void initServer()
         serveJsonError(request, 401, ERR_DENIED);
         return;
       }
-      verboseResponse = deserializeConfig(root); //use verboseResponse to determine whether cfg change should be saved immediately
+      lastEditTime = millis(); // authorized settings change: restart the PIN timeout
+      bool denied = false;
+      verboseResponse = deserializeConfig(root, false, &denied); //use verboseResponse to determine whether cfg change should be saved immediately
+      if (denied) { // OTA-protected settings without the correct OTA password: nothing was applied
+        releaseJSONBufferLock();
+        serveJsonError(request, 403, ERR_DENIED); // 401 means "settings PIN required" (the page asks for it)
+        return;
+      }
     }
     releaseJSONBufferLock();
 
@@ -743,8 +751,8 @@ void serveSettingsJS(AsyncWebServerRequest* request)
 }
 
 
-void serveSettings(AsyncWebServerRequest* request, bool post) {
-  byte subPage = 0, originalSubPage = 0;
+void serveSettings(AsyncWebServerRequest* request) {
+  byte subPage = 0;
   const String& url = request->url();
 
   if (url.indexOf("sett") >= 0) {
@@ -771,56 +779,12 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
   else subPage = SUBPAGE_WELCOME;
 
   bool pinRequired = !correctPIN && strlen(settingsPIN) > 0 && (subPage > (WLED_WIFI_CONFIGURED ? SUBPAGE_MENU : SUBPAGE_WIFI) && subPage < SUBPAGE_LOCK);
-  if (pinRequired) {
-    originalSubPage = subPage;
-    subPage = SUBPAGE_PINREQ; // require PIN
-  }
+  if (pinRequired) subPage = SUBPAGE_PINREQ; // require PIN (the PIN page sends it via /json/cfg, then reloads)
 
-  // if OTA locked or too frequent PIN entry requests fail hard
-  if ((subPage == SUBPAGE_WIFI && wifiLock && otaLock) || (post && pinRequired && millis()-lastEditTime < PIN_RETRY_COOLDOWN))
+  // if OTA locked fail hard
+  if (subPage == SUBPAGE_WIFI && wifiLock && otaLock)
   {
     serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_ota), 254); return;
-  }
-
-  if (post) { //settings/set POST request, saving
-    IPAddress client = request->client()->remoteIP();
-    if (!inLocalSubnet(client)) { // includes same subnet check
-      serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_redirecting), 123);
-      return;
-    }
-    if (subPage != SUBPAGE_WIFI || !(wifiLock && otaLock)) handleSettingsSet(request, subPage);
-
-    char s[32];
-    char s2[45] = "";
-
-    switch (subPage) {
-      case SUBPAGE_WIFI   : strcpy_P(s, PSTR("WiFi")); strcpy_P(s2, PSTR("Please connect to the new IP (if changed)")); break;
-      case SUBPAGE_LEDS   : strcpy_P(s, PSTR("LED")); break;
-      case SUBPAGE_UI     : strcpy_P(s, PSTR("UI")); break;
-      case SUBPAGE_SYNC   : strcpy_P(s, PSTR("Sync")); break;
-      case SUBPAGE_TIME   : strcpy_P(s, PSTR("Time")); break;
-      case SUBPAGE_SEC    : strcpy_P(s, PSTR("Security")); if (doReboot) strcpy_P(s2, PSTR("Rebooting, please wait ~10 seconds...")); break;
-#ifdef WLED_ENABLE_DMX
-      case SUBPAGE_DMX    : strcpy_P(s, PSTR("DMX")); break;
-#endif
-      case SUBPAGE_UM     : strcpy_P(s, PSTR("Usermods")); break;
-#ifndef WLED_DISABLE_2D
-      case SUBPAGE_2D     : strcpy_P(s, PSTR("2D")); break;
-#endif
-      case SUBPAGE_PINREQ : strcpy_P(s, correctPIN ? PSTR("PIN accepted") : PSTR("PIN rejected")); break;
-    }
-
-    if (subPage != SUBPAGE_PINREQ) strcat_P(s, PSTR(" settings saved."));
-
-    if (subPage == SUBPAGE_PINREQ && correctPIN) {
-      subPage = originalSubPage; // on correct PIN load settings page the user intended
-    } else {
-      if (!s2[0]) strcpy_P(s2, s_redirecting);
-
-      bool redirectAfter9s = (subPage == SUBPAGE_WIFI || ((subPage == SUBPAGE_SEC || subPage == SUBPAGE_UM) && doReboot));
-      serveMessage(request, (!pinRequired ? 200 : 401), s, s2, redirectAfter9s ? 129 : (!pinRequired ? 1 : 3));
-      return;
-    }
   }
 
   int code = 200;

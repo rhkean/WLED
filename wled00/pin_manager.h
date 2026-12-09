@@ -10,12 +10,13 @@
 #define WLED_NUM_PINS (GPIO_PIN_COUNT)
 #endif
 
-// Pin capability flags - only "special" capabilities useful for debugging (note: touch capability is provided by appendGPIOinfo() via d.touch)
+// Pin capability flags - only "special" capabilities useful for debugging (0x01 is unused)
 #define PIN_CAP_ADC          0x02   // has ADC capability (analog input)
 #define PIN_CAP_PWM          0x04   // can be used for PWM (analog LED output) -> unused, all pins can use ledc PWM
 #define PIN_CAP_BOOT         0x08   // bootloader pin
 #define PIN_CAP_BOOTSTRAP    0x10   // bootstrap pin (strapping pin affecting boot mode)
 #define PIN_CAP_INPUT_ONLY   0x20   // input only pin (cannot be used as output)
+#define PIN_CAP_TOUCH        0x40   // touch capable (ESP32, S2, S3)
 
 typedef struct PinManagerPinType {
   int8_t pin;

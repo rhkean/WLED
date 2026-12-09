@@ -220,16 +220,6 @@ void prepareHostname(char* hostname, size_t maxLen)
 }
 
 
-bool isAsterisksOnly(const char* str, byte maxLen)
-{
-  for (unsigned i = 0; i < maxLen; i++) {
-    if (str[i] == 0) break;
-    if (str[i] != '*') return false;
-  }
-  //at this point the password contains asterisks only
-  return (str[0] != 0); //false on empty string
-}
-
 /*
   UTF-8 to unicode conversion:
   1 byte:  0xxxxxxx: U+0000 - U+007F

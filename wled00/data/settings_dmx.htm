@@ -18,12 +18,12 @@
 	function GCH(num) {
 		gId('dmxchannels').innerHTML += "";
 		for (i=0;i<num;i++) {
-			gId('dmxchannels').innerHTML += "<span id=CH" + (i+1) + "s >Channel " + (i+1) + ": <select name=CH" + (i+1) + " id=\"CH" + (i+1) + "\"><option value=0>Set to 0</option><option value=1>Red</option><option value=2>Green</option><option value=3>Blue</option><option value=4>White</option><option value=5>Shutter (Brightness)</option><option value=6>Set to 255</option></select></span><br />\n";
+			gId('dmxchannels').innerHTML += "<span id=CH" + (i+1) + "s >Channel " + (i+1) + ": <select name=\"dmx:fixmap:" + i + "\" id=\"CH" + (i+1) + "\"><option value=0>Set to 0</option><option value=1>Red</option><option value=2>Green</option><option value=3>Blue</option><option value=4>White</option><option value=5>Shutter (Brightness)</option><option value=6>Set to 255</option></select></span><br />\n";
 		}
 	}
 	function mMap(){
-		numCh=document.Sf.CN.value;
-		numGap=document.Sf.CG.value;
+		numCh=d.Sf["dmx:chan"].value;
+		numGap=d.Sf["dmx:gap"].value;
 		if (parseInt(numCh)>parseInt(numGap)) {
 			gId("gapwarning").style.display="block";
 		} else {
@@ -42,29 +42,29 @@
 	}
 	function S(){
 		getLoc();
-		loadJS(getURL('/settings/s.js?p=7'), false, ()=>{GCH(15);}, ()=>{mMap();}); // If we set async false, file is loaded and executed, then next statement is processed
-		if (loc) d.Sf.action = getURL('/settings/dmx');
+		GCH(15);
+		lJ(o => { jF(o); mMap(); }); // channel selects beyond the channel count are disabled, so fJ() does not send them
 	}
 	</script>
 </head>
 <body>
-<form id="form_s" name="Sf" method="post">
+<form id="form_s" name="Sf" onsubmit="pJ(fJ());return false">
 <div class="toprow">
 <div class="helpB"><button type="button" onclick="HW()">?</button></div>
 <button type="button" onclick="B()">Back</button><button type="submit">Save</button><hr>
 </div>
 <h2>Imma firin ma lazer (if it has DMX support)</h2><!-- TODO: Change to something less-meme-related //-->
 
-Proxy Universe <input name=PU type=number min=0 max=63999 required> from E1.31 to DMX (0=disabled)<br>
+Proxy Universe <input name="dmx:e131proxy" type=number min=0 max=63999 required> from E1.31 to DMX (0=disabled)<br>
 <i>This will disable the LED data output to DMX configurable below</i><br><br>
 <i>Number of fixtures is taken from LED config page</i><br>
 
-Channels per fixture (15 max): <input type="number" min="1" max="15" name="CN" maxlength="2" onchange="mMap();"><br />
-Start channel: <input type="number" min="1" max="512" name="CS" maxlength="2"><br />
-Spacing between start channels: <input type="number" min="1" max="512" name="CG" maxlength="2" onchange="mMap();"> [ <a href="javascript:alert('if set to 10, first fixture will start at 10,\nsecond will start at 20 etc.\nRegardless of the channel count.\nMakes memorizing channel numbers easier.');">info</a> ]<br>
+Channels per fixture (15 max): <input type="number" min="1" max="15" name="dmx:chan" maxlength="2" onchange="mMap();"><br />
+Start channel: <input type="number" min="1" max="512" name="dmx:start" maxlength="2"><br />
+Spacing between start channels: <input type="number" min="1" max="512" name="dmx:gap" maxlength="2" onchange="mMap();"> [ <a href="javascript:alert('if set to 10, first fixture will start at 10,\nsecond will start at 20 etc.\nRegardless of the channel count.\nMakes memorizing channel numbers easier.');">info</a> ]<br>
 <div id="gapwarning" style="color: orange; display: none;">WARNING: Channel gap is lower than channels per fixture.<br />This will cause overlap.</div>
 <button type="button" onclick="location.href='/dmxmap';">DMX Map</button><br>
-DMX fixtures start LED: <input type="number" min="0" max="1500" name="SL">
+DMX fixtures start LED: <input type="number" min="0" max="1500" name="dmx:start-led">
 <h3>Channel functions</h3>
 <div id="dmxchannels"></div>
 <hr><button type="button" onclick="B()">Back</button><button type="submit">Save</button>
