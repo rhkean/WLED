@@ -6,7 +6,6 @@
  */
 
 // forward declarations
-static void appendGPIOinfo(Print& settingsScript);
 
 //build XML response to HTTP /win API request
 void XML_response(Print& dest)
@@ -100,105 +99,6 @@ uint64_t getConfiguredUMPins(JsonObject tmp)
 }
 // AI: end
 
-static void appendGPIOinfo(Print& settingsScript)
-{
-  uint64_t umPins;
-  if (requestJSONBufferLock(JSON_LOCK_XML)) {
-    umPins = getConfiguredUMPins(pDoc->createNestedObject("um"));
-    releaseJSONBufferLock();
-  } else umPins = getConfiguredUMPins(JsonObject()); // if we can't allocate JSON buffer ignore usermod pins
-  settingsScript.print(F("d.um_p=[-1")); // has to have 1 element
-  for (unsigned i = 0; i < WLED_NUM_PINS; i++) if (umPins & (1ULL << i)) settingsScript.printf_P(PSTR(",%u"), i);
-  settingsScript.print(F("];"));
-
-  // add reserved (unusable) pins
-  bool firstPin = true;
-  settingsScript.print(F("d.rsvd=["));
-  for (unsigned i = 0; i < WLED_NUM_PINS; i++) {
-    if (!PinManager::isPinOk(i, false)) {  // include readonly pins
-      if (!firstPin) settingsScript.print(',');
-      settingsScript.print(i);
-      firstPin = false;
-    }
-  }
-  #ifdef WLED_ENABLE_DMX
-  if (!firstPin) settingsScript.print(',');
-  settingsScript.print(2); // DMX hardcoded pin
-  firstPin = false;
-  #endif
-  #if defined(WLED_DEBUG) && !defined(WLED_DEBUG_HOST)
-  if (!firstPin) settingsScript.print(',');
-  settingsScript.print(hardwareTX); // debug output (TX) pin
-  firstPin = false;
-  #endif
-  #if defined(ARDUINO_ARCH_ESP32) && defined(WLED_USE_ETHERNET)
-  if (ethernetType != WLED_ETH_NONE && ethernetType < WLED_NUM_ETH_TYPES) {
-    if (!firstPin) settingsScript.print(',');
-    for (unsigned p=0; p<WLED_ETH_RSVD_PINS_COUNT; p++) { settingsScript.printf("%d,",esp32_nonconfigurable_ethernet_pins[p].pin); }
-    if (ethernetBoards[ethernetType].eth_power >= 0)    { settingsScript.printf("%d,",ethernetBoards[ethernetType].eth_power); }
-    if (ethernetBoards[ethernetType].eth_mdc >= 0)      { settingsScript.printf("%d,",ethernetBoards[ethernetType].eth_mdc); }
-    if (ethernetBoards[ethernetType].eth_mdio >= 0)     { settingsScript.printf("%d,",ethernetBoards[ethernetType].eth_mdio); }
-    switch (ethernetBoards[ethernetType].eth_clk_mode)  {
-      case ETH_CLOCK_GPIO0_IN:
-      case ETH_CLOCK_GPIO0_OUT:
-        settingsScript.print(0);
-        break;
-      case ETH_CLOCK_GPIO16_OUT:
-        settingsScript.print(16);
-        break;
-      case ETH_CLOCK_GPIO17_OUT:
-        settingsScript.print(17);
-        break;
-    }
-  }
-  #endif
-  settingsScript.print(F("];")); // rsvd
-
-  // add info for read-only GPIO
-  settingsScript.print(F("d.ro_gpio=["));
-  firstPin = true;
-  for (unsigned i = 0; i < WLED_NUM_PINS; i++) {
-    if (PinManager::isReadOnlyPin(i)) {
-      // No comma before the first pin
-      if (!firstPin) settingsScript.print(',');
-      settingsScript.print(i);
-      firstPin = false;
-    }
-  }
-  settingsScript.print(F("];"));
-
-  // add info about max. # of pins
-  settingsScript.printf_P(PSTR("d.max_gpio=%d;"),WLED_NUM_PINS);
-
-  // add info about touch-capable GPIO (ESP32 only, not on C3)
-  #if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S2) || defined(CONFIG_IDF_TARGET_ESP32S3)
-  settingsScript.print(F("d.touch=["));
-  firstPin = true;
-  for (unsigned i = 0; i < WLED_NUM_PINS; i++) {
-    if (digitalPinToTouchChannel(i) >= 0) {
-      if (!firstPin) settingsScript.print(',');
-      settingsScript.print(i);
-      firstPin = false;
-    }
-  }
-  settingsScript.print(F("];"));
-  #else
-  settingsScript.print(F("d.touch=[];"));
-  #endif
-
-  // add info about ADC-capable GPIO (for analog button pin filtering)
-  settingsScript.print(F("d.adc=["));
-  firstPin = true;
-  for (unsigned i = 0; i < WLED_NUM_PINS; i++) {
-    if (PinManager::isAnalogPin(i)) {
-      if (!firstPin) settingsScript.print(',');
-      settingsScript.print(i);
-      firstPin = false;
-    }
-  }
-  settingsScript.print(F("];"));
-}
-
 //get values for settings form in javascript
 void getSettingsJS(byte subPage, Print& settingsScript)
 {
@@ -219,20 +119,15 @@ void getSettingsJS(byte subPage, Print& settingsScript)
 
   if (subPage == SUBPAGE_UM) //usermods
   {
-    appendGPIOinfo(settingsScript);
-    settingsScript.printf_P(PSTR("numM=%d;"), UsermodManager::getModCount());
-    printSetFormValue(settingsScript,PSTR("SDA"),i2c_sda);
-    printSetFormValue(settingsScript,PSTR("SCL"),i2c_scl);
-    printSetFormValue(settingsScript,PSTR("MOSI"),spi_mosi);
-    printSetFormValue(settingsScript,PSTR("MISO"),spi_miso);
-    printSetFormValue(settingsScript,PSTR("SCLK"),spi_sclk);
-    settingsScript.printf_P(PSTR("addInfo('SDA','%d');"
-                 "addInfo('SCL','%d');"
-                 "addInfo('MOSI','%d');"
-                 "addInfo('MISO','%d');"
-                 "addInfo('SCLK','%d');"),
-      HW_PIN_SDA, HW_PIN_SCL, HW_PIN_DATASPI, HW_PIN_MISOSPI, HW_PIN_CLOCKSPI
-    );
-    UsermodManager::appendConfigData(settingsScript);
+    // build default I2C/SPI pins, shown after the I2C/SPI pin fields (values and saving: /json/cfg hw.if)
+    #ifdef ESP8266
+    const char *spi = "fixed"; // the hardware SPI pins can't be changed on ESP8266
+    #else
+    const char *spi = "default";
+    #endif
+    settingsScript.printf_P(PSTR("addInfo('hw:if:i2c-pin:0',0,'<i>(default %d)</i>');addInfo('hw:if:i2c-pin:1',0,'<i>(default %d)</i>');"
+                                 "addInfo('hw:if:spi-pin:0',0,'<i>(%s %d)</i>');addInfo('hw:if:spi-pin:1',0,'<i>(%s %d)</i>');addInfo('hw:if:spi-pin:2',0,'<i>(%s %d)</i>');"),
+      HW_PIN_SDA, HW_PIN_SCL, spi, HW_PIN_DATASPI, spi, HW_PIN_CLOCKSPI, spi, HW_PIN_MISOSPI);
+    UsermodManager::appendConfigData(settingsScript); // usermods' own script (page helpers addInfo(), addDropdown(), ...)
   }
 }

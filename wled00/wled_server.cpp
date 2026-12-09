@@ -800,28 +800,16 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
       serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_redirecting), 123);
       return;
     }
-    handleSettingsSet(request, subPage);
-
-    char s[32];
-    char s2[45] = "";
-
-    switch (subPage) {
-      case SUBPAGE_UM     : strcpy_P(s, PSTR("Usermods")); break;
-      case SUBPAGE_PINREQ : strcpy_P(s, correctPIN ? PSTR("PIN accepted") : PSTR("PIN rejected")); break;
-      default             : serveMessage(request, 400, F("Not saved"), F("This page saves via /json/cfg"), 254); return; // no form handler for this page
-    }
-
-    if (subPage != SUBPAGE_PINREQ) strcat_P(s, PSTR(" settings saved."));
-
-    if (subPage == SUBPAGE_PINREQ && correctPIN) {
-      subPage = originalSubPage; // on correct PIN load settings page the user intended
-    } else {
-      if (!s2[0]) strcpy_P(s2, s_redirecting);
-
-      bool redirectAfter9s = (subPage == SUBPAGE_UM && doReboot);
-      serveMessage(request, (!pinRequired ? 200 : 401), s, s2, redirectAfter9s ? 129 : (!pinRequired ? 1 : 3));
+    if (subPage != SUBPAGE_PINREQ) { // settings pages save via /json/cfg
+      serveMessage(request, 400, F("Not saved"), F("This page saves via /json/cfg"), 254);
       return;
     }
+    handleSettingsSet(request, subPage);
+    if (!correctPIN) {
+      serveMessage(request, 401, F("PIN rejected"), FPSTR(s_redirecting), 3);
+      return;
+    }
+    subPage = originalSubPage; // on correct PIN load settings page the user intended
   }
 
   int code = 200;
