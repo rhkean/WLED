@@ -12,6 +12,10 @@
 #if MYNEWT_VAL_BLE_SM_LEGACY && !defined(BLE_ALLOW_LEGACY_PAIRING)
   #error "BLE usermod: legacy pairing is compiled in but not allowed - setup_ble.py (library.json extraScript) did not run"
 #endif
+// The core's BLE support (getStaticPage(), web UI pages over Request) is only compiled with this flag
+#ifndef WLED_ENABLE_BLE
+  #error "BLE usermod: add -D WLED_ENABLE_BLE to the env's build_flags"
+#endif
 #if !MYNEWT_VAL_BLE_SM_LEGACY && defined(BLE_ALLOW_LEGACY_PAIRING)
   #warning "BLE usermod: BLE_ALLOW_LEGACY_PAIRING has no effect while MYNEWT_VAL_BLE_SM_LEGACY=0; remove that flag from build_flags"
 #endif
@@ -364,7 +368,19 @@ void BLEUsermod::handleRequest(const std::string& request) {
     size_t pathEnd = request.find_first_of(" \r\n", sp + 1);
     std::string method = request.substr(0, sp);
     std::string path = request.substr(sp + 1, pathEnd == std::string::npos ? std::string::npos : pathEnd - sp - 1);
-    if (!path.empty() && path[0] == '/') {
+    std::string etag;  // optional third field: the ETag of the copy the phone has
+    if (pathEnd != std::string::npos && request[pathEnd] == ' ') {
+      size_t etagEnd = request.find_first_of(" \r\n", pathEnd + 1);
+      etag = request.substr(pathEnd + 1, etagEnd == std::string::npos ? std::string::npos : etagEnd - pathEnd - 1);
+    }
+    StaticPage page;
+    if (!path.empty() && path[0] == '/' && getStaticPage(path.c_str(), page)) {  // compiled-in web UI page (Task 16)
+      if (method == "GET") {
+        sendStaticPage(page, etag == page.etag);
+        return;
+      }
+      status = ble_proto::STATUS_METHOD_NOT_ALLOWED;
+    } else if (!path.empty() && path[0] == '/') {
       status = ble_proto::STATUS_NOT_FOUND;
       for (const RouteEntry& r : ROUTES) {
         if (path != r.path) continue;
@@ -374,6 +390,24 @@ void BLEUsermod::handleRequest(const std::string& request) {
     }
   }
   startMessage(CH_REQUEST, status, std::move(body));  // replaces an answer still being sent
+}
+
+// Compiled-in page: header lines, then the bytes straight from flash (no copy in RAM). 304 with only the ETag line
+// when the phone already has this version. The ETag is the one HTTP sends, so the app can share one cache for both.
+void BLEUsermod::sendStaticPage(const StaticPage& page, bool notModified) {
+  std::string meta = "ETag: ";
+  meta += page.etag;
+  meta += '\n';
+  if (!notModified) {
+    meta += "Content-Type: ";
+    meta += page.type;  // PROGMEM, but flash is memory-mapped on ESP32
+    meta += '\n';
+    if (page.gzip) meta += "Content-Encoding: gzip\n";
+  }
+  meta += '\n';
+  std::vector<uint8_t> body(meta.begin(), meta.end());
+  if (notModified) startMessage(CH_REQUEST, ble_proto::STATUS_NOT_MODIFIED, std::move(body), true);
+  else startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(body), true, page.data, page.len);
 }
 
 uint16_t BLEUsermod::buildJson(uint8_t route, std::vector<uint8_t>& out) {
@@ -419,9 +453,12 @@ void BLEUsermod::queueStatePush() {
   }
 }
 
-void BLEUsermod::startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body) {
+void BLEUsermod::startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body, bool meta, const uint8_t* ext, size_t extLen) {
   TxMessage& m = tx[ch];
   m.body = std::move(body);
+  m.meta = meta;
+  m.ext = ext;
+  m.extLen = ext ? extLen : 0;
   m.status = status;
   m.sent = 0;
   m.headerSent = false;
@@ -471,17 +508,20 @@ bool BLEUsermod::sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk) {
   size_t pos = ble_proto::FLAGS_LEN;
   uint8_t flags = 0;
 
+  size_t total = m.body.size() + m.extLen;  // body (JSON or header lines), then ext (flash)
   if (!m.headerSent) {
-    flags |= ble_proto::FLAG_FIRST;
-    uint32_t len = m.body.size();
+    flags |= ble_proto::FLAG_FIRST | (m.meta ? ble_proto::FLAG_META : 0);
+    uint32_t len = total;
     buf[pos++] = m.status & 0xFF;
     buf[pos++] = m.status >> 8;
     for (uint8_t i = 0; i < 4; i++) buf[pos++] = (len >> (8 * i)) & 0xFF;
   }
-  size_t n = std::min(maxChunk - pos, m.body.size() - m.sent);
-  if (n) memcpy(buf + pos, m.body.data() + m.sent, n);
+  size_t n = std::min(maxChunk - pos, total - m.sent);
+  size_t fromBody = m.sent < m.body.size() ? std::min(n, m.body.size() - m.sent) : 0;
+  if (fromBody) memcpy(buf + pos, m.body.data() + m.sent, fromBody);
+  if (n > fromBody) memcpy_P(buf + pos + fromBody, m.ext + (m.sent + fromBody - m.body.size()), n - fromBody);
   pos += n;
-  if (m.sent + n == m.body.size()) flags |= ble_proto::FLAG_LAST;
+  if (m.sent + n == total) flags |= ble_proto::FLAG_LAST;
   buf[0] = flags;
 
   if (!static_cast<NimBLECharacteristic*>(pChar[ch])->notify(buf, pos, handle)) return false;

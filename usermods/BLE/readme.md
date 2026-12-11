@@ -17,6 +17,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 1. This usermod is included in custom builds with the `BLE` identifier
 2. Add `BLE` to `custom_usermods` in platformio.ini or platformio_override.ini
+   and `-D WLED_ENABLE_BLE` to the env's `build_flags` (enables the core's BLE support: web UI pages over Request; the build stops with an error without it)
 3. Build and flash to your ESP32-S3 (or ESP32 with sufficient space)
 
 ### Initial Pairing
@@ -69,7 +70,7 @@ Works like WLED's `/ws`, carrying `/json/state` only.
 - Errors: status 400 (invalid JSON) or 503 (busy; send again).
 
 ### Request
-- **Write** one request line (max 512 bytes): `<METHOD> <path>`, e.g. `GET /json/info`.
+- **Write** one request line (max 512 bytes): `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET /index.htm 1796845043-00-0000`.
 - **Notify** the answer as one message.
 
 | Path | Answer |
@@ -77,6 +78,7 @@ Works like WLED's `/ws`, carrying `/json/state` only.
 | `/json/info` | Same as HTTP `GET /json/info` |
 | `/json/state` | Same as HTTP `GET /json/state` |
 | `/json/si` | `{"state":…,"info":…}` (what `/ws` sends) |
+| `/` or `/index.htm` | The web UI page (gzip), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current |
 
 Errors: 404 (unknown path), 405 (method other than `GET`), 400 (malformed line), 503 (busy). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
 
@@ -86,10 +88,21 @@ Every answer or push is one message, sent as one or more notifications (chunks).
 ```
 first chunk:  [flags][status u16 LE][body length u32 LE][body ...]
 other chunks: [flags][body ...]
-flags: 0x80 = first chunk, 0x40 = last chunk (0xC0 = the whole message in one chunk)
+flags: 0x80 = first chunk, 0x40 = last chunk (0xC0 = the whole message in one chunk),
+       0x20 = (first chunk) the body starts with header lines
 ```
 
-Status codes are HTTP-style (200, 400, 404, 405, 503). Error messages have an empty body. To reassemble, start a new buffer on a first chunk (dropping any unfinished one), append each chunk's body bytes, and parse the JSON after the last chunk. Constants: `ble_characteristics.h`.
+With flag 0x20 the body starts with text header lines, like HTTP headers, ended by an empty line; the content follows (the body length includes the lines). Page answers use them:
+```
+ETag: 1796845043-00-0000
+Content-Type: text/html
+Content-Encoding: gzip
+
+<gzip-compressed page>
+```
+A 304 answer has only the `ETag` line. The ETag is the same one HTTP sends for the page.
+
+Status codes are HTTP-style (200, 304, 400, 404, 405, 503). Error messages have an empty body. To reassemble, start a new buffer on a first chunk (dropping any unfinished one), append each chunk's body bytes, and parse the JSON after the last chunk. Constants: `ble_characteristics.h`.
 
 ## Build Flags
 

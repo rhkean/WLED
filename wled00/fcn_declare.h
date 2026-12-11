@@ -196,6 +196,16 @@ void serializeInfo(JsonObject root);
 void serializeModeNames(JsonArray arr);
 void serializePins(JsonObject root);
 void serveJson(AsyncWebServerRequest* request);
+#ifdef WLED_ENABLE_BLE
+struct StaticPage {     // compiled-in web UI page, see getStaticPage()
+  const uint8_t *data;  // in flash (PROGMEM)
+  size_t len;
+  const char *type;     // content type (PROGMEM)
+  bool gzip;            // data is gzip-compressed
+  char etag[24];        // same ETag as the HTTP answer
+};
+bool getStaticPage(const char *path, StaticPage &page);
+#endif
 #ifdef WLED_ENABLE_JSONLIVE
 bool serveLiveLeds(AsyncWebServerRequest* request, uint32_t wsClient = 0);
 #endif

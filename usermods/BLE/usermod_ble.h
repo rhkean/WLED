@@ -103,6 +103,9 @@ class BLEUsermod : public Usermod {
     // Outgoing message per characteristic, sent in chunks from loop()
     struct TxMessage {
       std::vector<uint8_t> body;
+      const uint8_t* ext = nullptr;  // sent after body, read straight from flash (compiled-in page), not copied
+      size_t extLen = 0;
+      bool meta = false;             // body starts with header lines (FLAG_META)
       uint16_t status = 0;
       size_t sent = 0;            // body bytes already sent
       bool headerSent = false;
@@ -146,7 +149,8 @@ class BLEUsermod : public Usermod {
     void handleRequest(const std::string& request);
     void queueStatePush();
     uint16_t buildJson(uint8_t route, std::vector<uint8_t>& out);
-    void startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body);
+    void startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body, bool meta = false, const uint8_t* ext = nullptr, size_t extLen = 0);
+    void sendStaticPage(const StaticPage& page, bool notModified);  // Task 16
     void sendChunks();
     bool sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk);
     void resetLink();

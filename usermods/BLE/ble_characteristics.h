@@ -12,11 +12,15 @@
 //   first chunk = flags + status (uint16, little-endian) + body length (uint32, little-endian) + start of body
 // A notification can't be longer than the connection's MTU - 3 (NimBLE silently truncates longer ones),
 // so the body is split across as many chunks as needed. The phone collects data until a chunk has
-// FLAG_LAST, then parses the body (UTF-8 JSON for every route so far). A chunk with FLAG_FIRST always
+// FLAG_LAST, then parses the body (UTF-8 JSON for the /json routes). A chunk with FLAG_FIRST always
 // starts a new message: the phone drops any unfinished one.
+// FLAG_META (first chunk only): the body starts with text header lines "Name: value\n", ended by an empty
+// line "\n", like HTTP headers (ETag, Content-Type, Content-Encoding); the content follows. The body length
+// includes them. File answers (web UI pages) carry them; JSON answers don't.
 namespace ble_proto {
   constexpr uint8_t FLAG_FIRST = 0x80;  // first chunk of a message (carries the header)
   constexpr uint8_t FLAG_LAST  = 0x40;  // last chunk of a message (both flags set: single-chunk message)
+  constexpr uint8_t FLAG_META  = 0x20;  // first chunk only: the body starts with header lines (see above)
 
   constexpr size_t FLAGS_LEN  = 1;
   constexpr size_t HEADER_LEN = 6;      // status (2) + body length (4)
@@ -28,6 +32,7 @@ namespace ble_proto {
 
   // HTTP-style status codes in the message header
   constexpr uint16_t STATUS_OK                 = 200;
+  constexpr uint16_t STATUS_NOT_MODIFIED       = 304;  // file request with the current ETag: header lines only, no content
   constexpr uint16_t STATUS_BAD_REQUEST        = 400;  // unparseable request line or State JSON
   constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
   constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // known path, method other than GET
