@@ -14,7 +14,7 @@
  *  - Encrypted bonded/paired devices only
  *  - Pairing mode enabled via button0 double-click (30 sec timeout)
  *  - Two characteristics carry the same JSON as the HTTP API:
- *      State   (…4B04): write a state patch like POST /json/state; notifies the state on every change, like /ws
+ *      SI      (…4B04): write a state patch like POST /json/si; notifies state + info on every change, like /ws
  *      Request (…4B05): write "GET <path>"; the answer comes back as notifications (/json/info, /json/state, /json/si)
  *  - Answers longer than one notification are split into chunks (ble_characteristics.h)
  *
@@ -22,7 +22,7 @@
  *   47c08578-33a2-490b-b15c-2917f9874268
  *
  * Characteristic UUIDs replace the last 4 hex digits of the service UUID:
- *   Pattern: 47c08578-33a2-490b-b15c-2917f987XXXX (State = 4B04, Request = 4B05)
+ *   Pattern: 47c08578-33a2-490b-b15c-2917f987XXXX (SI = 4B04, Request = 4B05)
  *
  * Security (always on): a phone must pair, during the 30 s window opened by double-clicking button 0,
  * before it can write or subscribe. Every link is encrypted; unbonded links are dropped.
@@ -47,7 +47,7 @@
 #define BLE_SERVICE_UUID_STR "47c08578-33a2-490b-b15c-2917f9874268"
 
 // Characteristic UUIDs: the service UUID with the last 4 hex digits replaced
-#define BLE_CHAR_STATE_UUID_STR      "47c08578-33a2-490b-b15c-2917f9874B04"  // write + notify
+#define BLE_CHAR_SI_UUID_STR      "47c08578-33a2-490b-b15c-2917f9874B04"  // write + notify
 #define BLE_CHAR_REQUEST_UUID_STR    "47c08578-33a2-490b-b15c-2917f9874B05"  // write + notify
 
 // ============================================================================
@@ -82,19 +82,19 @@ class BLEUsermod : public Usermod {
     void* pService = nullptr;
 
   public:
-    enum Channel : uint8_t { CH_STATE = 0, CH_REQUEST = 1, CH_COUNT = 2 };
+    enum Channel : uint8_t { CH_SI = 0, CH_REQUEST = 1, CH_COUNT = 2 };
 
   private:
-    // AI: below section - State + Request characteristics (Task 15)
+    // AI: below section - SI + Request characteristics (Task 15)
     void* pChar[CH_COUNT] = {};  // NimBLECharacteristic*
 
     // Filled from the NimBLE host task (onBleWrite/onBleSubscribe), emptied by loop()
     std::mutex inboxMutex;
-    std::deque<std::string> stateInbox;     // State patches, oldest first
+    std::deque<std::string> siInbox;     // SI writes (state patches), oldest first
     std::string requestInbox;               // newest request not yet handled
     bool requestWaiting = false;
-    bool stateInboxOverflow = false;
-    static const uint8_t STATE_INBOX_MAX = 8;
+    bool siInboxOverflow = false;
+    static const uint8_t SI_INBOX_MAX = 8;
 
     volatile bool subscribed[CH_COUNT] = {};
     volatile uint16_t peerHandle = 0;
@@ -121,7 +121,7 @@ class BLEUsermod : public Usermod {
       #define BLE_CHUNK_INTERVAL_MS 0
     #endif
     uint32_t lastChunkAt = 0;
-    uint8_t nextChannel = 0;  // round-robin between State and Request
+    uint8_t nextChannel = 0;  // round-robin between SI and Request
     // Largest notification sent, whatever MTU is negotiated. A Chromebook (MTU 517) lost 485- and 514-byte
     // notifications but received 29-byte ones (2026-12-05). 244 = one radio packet with data length extension.
     #ifndef BLE_MAX_CHUNK_LEN
@@ -129,11 +129,11 @@ class BLEUsermod : public Usermod {
     #endif
     static const uint32_t TX_STALL_TIMEOUT_MS = 5000;  // drop a message that can't be sent for this long
 
-    // State pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
+    // SI pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
     unsigned long seenInterfaceUpdate = 0;
-    bool stateDirty = false;              // changed since the last push
-    bool stateRequested = false;          // send now: after {"v":true}
-    uint16_t stateErrorStatus = 0;        // error to report on State before the next push (0 = none)
+    bool siDirty = false;              // changed since the last push
+    bool siRequested = false;          // send now: after {"v":true}
+    uint16_t siErrorStatus = 0;        // error to report on SI before the next push (0 = none)
     // AI: end
 
     // String constants for config
@@ -143,11 +143,11 @@ class BLEUsermod : public Usermod {
     // Private methods
     void initBLE();
     void deinitBLE();
-    // AI: below section - State + Request characteristics (Task 15)
+    // AI: below section - SI + Request characteristics (Task 15)
     void processInbox();
-    void handleStateWrite(const std::string& patch);
+    void handleSiWrite(const std::string& patch);
     void handleRequest(const std::string& request);
-    void queueStatePush();
+    void queueSiPush();
     uint16_t buildJson(uint8_t route, std::vector<uint8_t>& out);
     void startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body, bool meta = false, const uint8_t* ext = nullptr, size_t extLen = 0);
     void sendStaticPage(const StaticPage& page, bool notModified);  // Task 16

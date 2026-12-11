@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// AI: below section - message framing shared by the State and Request characteristics (see readme "Protocol")
+// AI: below section - message framing shared by the SI and Request characteristics (see readme "Protocol")
 //
 // Every answer or push from the board is one message, sent as one or more notifications ("chunks"):
 //   chunk       = flags (1 byte) + data
@@ -33,7 +33,7 @@ namespace ble_proto {
   // HTTP-style status codes in the message header
   constexpr uint16_t STATUS_OK                 = 200;
   constexpr uint16_t STATUS_NOT_MODIFIED       = 304;  // file request with the current ETag: header lines only, no content
-  constexpr uint16_t STATUS_BAD_REQUEST        = 400;  // unparseable request line or State JSON
+  constexpr uint16_t STATUS_BAD_REQUEST        = 400;  // unparseable request line or SI JSON
   constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
   constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // known path, method other than GET
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too many queued writes; retry

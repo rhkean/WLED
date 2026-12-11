@@ -99,7 +99,7 @@ class BLEUsermodServerCallbacks : public NimBLEServerCallbacks {
 
 // AI: end
 
-// AI: below section - State + Request characteristic callbacks (Task 15)
+// AI: below section - SI + Request characteristic callbacks (Task 15)
 // They run in the NimBLE host task, so they only hand the data to the usermod; loop() does the work.
 class BLEUsermodCharCallbacks : public NimBLECharacteristicCallbacks {
     BLEUsermod* um;

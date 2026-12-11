@@ -72,13 +72,13 @@ void BLEUsermod::loop() {
   // Drop connections that never encrypted with a bond
   enforceBondedOnly();
 
-  // AI: below section - State + Request characteristics (Task 15)
+  // AI: below section - SI + Request characteristics (Task 15)
   if (static_cast<NimBLEServer*>(pServer)->getConnectedCount() == 0) {
     if (linkActive) resetLink();  // phone gone: drop queued work and unsent messages
     return;
   }
-  processInbox();     // phone's writes: State patches and Request lines
-  queueStatePush();   // state changed, subscribed, or asked for
+  processInbox();     // phone's writes: SI patches and Request lines
+  queueSiPush();   // state changed, subscribed, or asked for
   sendChunks();       // a few notifications per loop
   // AI: end
 }
@@ -210,17 +210,17 @@ void BLEUsermod::initBLE() {
   DEBUG_PRINT(F("  UUID: "));
   DEBUG_PRINTLN(BLE_SERVICE_UUID_STR);
 
-  // AI: below section - State + Request characteristics (Task 15)
+  // AI: below section - SI + Request characteristics (Task 15)
   // No READ property: answers can be longer than the 512 bytes a characteristic value can hold,
   // so both are "write, then receive notifications" (framing in ble_characteristics.h).
-  NimBLECharacteristic* pState = pSvc->createCharacteristic(NimBLEUUID(BLE_CHAR_STATE_UUID_STR), BLE_PROP_WRITE | NIMBLE_PROPERTY::NOTIFY);
-  pState->setCallbacks(new BLEUsermodCharCallbacks(this, CH_STATE));
-  pChar[CH_STATE] = pState;
+  NimBLECharacteristic* pSi = pSvc->createCharacteristic(NimBLEUUID(BLE_CHAR_SI_UUID_STR), BLE_PROP_WRITE | NIMBLE_PROPERTY::NOTIFY);
+  pSi->setCallbacks(new BLEUsermodCharCallbacks(this, CH_SI));
+  pChar[CH_SI] = pSi;
 
   NimBLECharacteristic* pRequest = pSvc->createCharacteristic(NimBLEUUID(BLE_CHAR_REQUEST_UUID_STR), BLE_PROP_WRITE | NIMBLE_PROPERTY::NOTIFY);
   pRequest->setCallbacks(new BLEUsermodCharCallbacks(this, CH_REQUEST));
   pChar[CH_REQUEST] = pRequest;
-  DEBUG_PRINTLN(F("BLE: State and Request characteristics created"));
+  DEBUG_PRINTLN(F("BLE: SI and Request characteristics created"));
   // AI: end
 
   // AI: below section - subscriptions require encryption too (READ_ENC only covers reads)
@@ -270,7 +270,7 @@ void BLEUsermod::deinitBLE() {
 }
 // AI: end
 
-// AI: below section - State + Request characteristics (Task 15)
+// AI: below section - SI + Request characteristics (Task 15)
 namespace {
   // Paths served on the Request characteristic, same JSON as the HTTP endpoints
   enum Route : uint8_t { ROUTE_STATE, ROUTE_INFO, ROUTE_STATE_INFO };
@@ -287,9 +287,9 @@ void BLEUsermod::onBleWrite(Channel ch, const uint8_t* data, size_t len, uint16_
   std::lock_guard<std::mutex> lock(inboxMutex);
   peerHandle = connHandle;
   linkActive = true;
-  if (ch == CH_STATE) {
-    if (stateInbox.size() >= STATE_INBOX_MAX) { stateInboxOverflow = true; return; }  // reported as 503
-    stateInbox.emplace_back(reinterpret_cast<const char*>(data), len);
+  if (ch == CH_SI) {
+    if (siInbox.size() >= SI_INBOX_MAX) { siInboxOverflow = true; return; }  // reported as 503
+    siInbox.emplace_back(reinterpret_cast<const char*>(data), len);
   } else {
     requestInbox.assign(reinterpret_cast<const char*>(data), len);  // replaces a request not yet started
     requestWaiting = true;
@@ -308,18 +308,18 @@ void BLEUsermod::onBleSubscribe(Channel ch, bool notify, uint16_t connHandle) {
 void BLEUsermod::resetLink() {
   {
     std::lock_guard<std::mutex> lock(inboxMutex);
-    stateInbox.clear();
+    siInbox.clear();
     requestInbox.clear();
     requestWaiting = false;
-    stateInboxOverflow = false;
+    siInboxOverflow = false;
   }
   for (uint8_t ch = 0; ch < CH_COUNT; ch++) {
     subscribed[ch] = false;
     tx[ch] = TxMessage();  // also frees the body
   }
-  stateDirty = false;
-  stateRequested = false;
-  stateErrorStatus = 0;
+  siDirty = false;
+  siRequested = false;
+  siErrorStatus = 0;
   linkActive = false;
 }
 
@@ -330,29 +330,29 @@ void BLEUsermod::processInbox() {
   bool overflow = false;
   {
     std::lock_guard<std::mutex> lock(inboxMutex);
-    patches.swap(stateInbox);
+    patches.swap(siInbox);
     if (requestWaiting) { request.swap(requestInbox); requestWaiting = false; haveRequest = true; }
-    overflow = stateInboxOverflow;
-    stateInboxOverflow = false;
+    overflow = siInboxOverflow;
+    siInboxOverflow = false;
   }
-  for (const std::string& patch : patches) handleStateWrite(patch);
-  if (overflow) stateErrorStatus = ble_proto::STATUS_BUSY;
+  for (const std::string& patch : patches) handleSiWrite(patch);
+  if (overflow) siErrorStatus = ble_proto::STATUS_BUSY;
   if (haveRequest) handleRequest(request);
 }
 
 // Same handling as a /ws message (wled00/ws.cpp): {"v":true} alone asks for the state, anything else is applied
-void BLEUsermod::handleStateWrite(const std::string& patch) {
-  if (!requestJSONBufferLock(USERMOD_ID_BLE)) { stateErrorStatus = ble_proto::STATUS_BUSY; return; }
+void BLEUsermod::handleSiWrite(const std::string& patch) {
+  if (!requestJSONBufferLock(USERMOD_ID_BLE)) { siErrorStatus = ble_proto::STATUS_BUSY; return; }
   DeserializationError error = deserializeJson(*pDoc, patch.data(), patch.size());
   JsonObject root = pDoc->as<JsonObject>();
   if (error || root.isNull()) {
     releaseJSONBufferLock();
-    stateErrorStatus = ble_proto::STATUS_BAD_REQUEST;
+    siErrorStatus = ble_proto::STATUS_BAD_REQUEST;
     return;
   }
   bool verbose = (root["v"] && root.size() == 1) ? true : deserializeState(root);
   releaseJSONBufferLock();
-  if (verbose) stateRequested = true;  // a change without "v" is pushed like any other change
+  if (verbose) siRequested = true;  // a change without "v" is pushed like any other change
 }
 
 // Request line: "<METHOD> <path>[ <etag>]" (the ETag is reserved for file requests, Task 16)
@@ -428,28 +428,28 @@ uint16_t BLEUsermod::buildJson(uint8_t route, std::vector<uint8_t>& out) {
   return ble_proto::STATUS_OK;
 }
 
-void BLEUsermod::queueStatePush() {
+void BLEUsermod::queueSiPush() {
   if (lastInterfaceUpdate != seenInterfaceUpdate) {  // WLED just pushed (or scheduled) a /ws update
     seenInterfaceUpdate = lastInterfaceUpdate;
-    stateDirty = true;
+    siDirty = true;
   }
-  if (!subscribed[CH_STATE]) {
-    stateDirty = false;
-    stateRequested = false;
-    stateErrorStatus = 0;
+  if (!subscribed[CH_SI]) {
+    siDirty = false;
+    siRequested = false;
+    siErrorStatus = 0;
     return;
   }
-  if (tx[CH_STATE].active) return;  // never cut a state message short; the next one follows it
+  if (tx[CH_SI].active) return;  // never cut an SI message short; the next one follows it
 
-  if (stateErrorStatus) {
-    startMessage(CH_STATE, stateErrorStatus, std::vector<uint8_t>());
-    stateErrorStatus = 0;
-  } else if (stateRequested || stateDirty) {
+  if (siErrorStatus) {
+    startMessage(CH_SI, siErrorStatus, std::vector<uint8_t>());
+    siErrorStatus = 0;
+  } else if (siRequested || siDirty) {
     std::vector<uint8_t> body;
     if (buildJson(ROUTE_STATE_INFO, body) != ble_proto::STATUS_OK) return;  // {"state","info"} as /ws sends; JSON buffer busy: try again next loop
-    startMessage(CH_STATE, ble_proto::STATUS_OK, std::move(body));
-    stateRequested = false;
-    stateDirty = false;
+    startMessage(CH_SI, ble_proto::STATUS_OK, std::move(body));
+    siRequested = false;
+    siDirty = false;
   }
 }
 
@@ -467,7 +467,7 @@ void BLEUsermod::startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&
 }
 
 // Sends one chunk per BLE_CHUNK_INTERVAL_MS (or up to CHUNKS_PER_LOOP per loop when that is 0), taking turns
-// between State and Request so a long answer doesn't hold up state pushes. Chunks are at most
+// between SI and Request so a long answer doesn't hold up SI pushes. Chunks are at most
 // BLE_MAX_CHUNK_LEN bytes. NimBLE refuses a chunk when its buffers are full; it is retried next loop.
 void BLEUsermod::sendChunks() {
   uint16_t handle = peerHandle;

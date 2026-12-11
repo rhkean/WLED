@@ -37,10 +37,10 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 1. Scan for service `47c08578-33a2-490b-b15c-2917f9874268` and connect (pair during the window the first time).
 2. Android: request MTU 517 (iOS negotiates by itself).
-3. Subscribe to **State** and **Request** (subscribing needs an encrypted link).
+3. Subscribe to **SI** and **Request** (subscribing needs an encrypted link).
 4. Write `GET /json/info` to Request. `info.mac` is the device's Wi-Fi MAC (not its BLE address).
-5. Write `{"v":true}` to State: the current state and info come back, and new ones after every change.
-6. Write state patches (`{"on":true}`, `{"bri":128}`) to State.
+5. Write `{"v":true}` to SI: the current state and info come back, and new ones after every change.
+6. Write state patches (`{"on":true}`, `{"bri":128}`) to SI.
 
 ## Configuration
 
@@ -54,12 +54,12 @@ Settings available in WLED web UI under "BLE" section (future versions):
 
 | Name | UUID | Properties |
 |---|---|---|
-| State | `47c08578-33a2-490b-b15c-2917f9874B04` | Write (encrypted) + Notify |
+| SI | `47c08578-33a2-490b-b15c-2917f9874B04` | Write (encrypted) + Notify |
 | Request | `47c08578-33a2-490b-b15c-2917f9874B05` | Write (encrypted) + Notify |
 
 Neither is readable: answers can be larger than the 512 bytes a characteristic value can hold, so they always arrive as notifications.
 
-### State
+### SI (state + info)
 Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `GET /json/si`.
 - **Write** one JSON object (max 512 bytes):
   - a patch, applied like `POST /json/state`: `{"on":false}`, `{"bri":128}`, `{"ps":3}`, `{"seg":[{"fx":9}]}`, …
@@ -157,9 +157,9 @@ How it works: legacy pairing is compiled out of NimBLE with `MYNEWT_VAL_BLE_SM_L
 - Verify pairing mode is active (LED should indicate, app should show pairing UI)
 - Check mobile app supports BLE pairing
 
-### No State pushes or Request answers
+### No SI pushes or Request answers
 - Verify the phone is subscribed to the characteristic (answers aren't sent otherwise)
-- State pushes follow WLED's `/ws` updates: at most once a second, only after a change
+- SI pushes follow WLED's `/ws` updates: at most once a second, only after a change
 - Messages that can't be sent for 5 s are dropped (`BLE: dropping a message that can't be delivered` in a debug build)
 
 ### Code doesn't fit
@@ -184,7 +184,7 @@ usermods/BLE/
 **Implementation Status:**
 - ✅ Secure pairing (30 s window, bonded + encrypted only, Secure Connections)
 - ✅ Button 0 double-click detection (`handleButton()` hook)
-- ✅ State + Request characteristics (`/json/state`, `/json/info`, `/json/si`), not yet tested on hardware
+- ✅ SI + Request characteristics (`/json/state`, `/json/info`, `/json/si`), not yet tested on hardware
 - ⏳ Web UI files and a file manifest over Request
 - Not planned: OTA updates over BLE (use Wi-Fi)
 
