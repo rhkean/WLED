@@ -272,14 +272,32 @@ void BLEUsermod::deinitBLE() {
 
 // AI: below section - SI + Request characteristics (Task 15)
 namespace {
-  // Paths served on the Request characteristic, same JSON as the HTTP endpoints
-  enum Route : uint8_t { ROUTE_STATE, ROUTE_INFO, ROUTE_STATE_INFO };
+  // Paths served on the Request characteristic, same JSON as the HTTP endpoints (serveJson(), wled00/json.cpp).
+  // Matched exactly, without the query; HTTP matches parts of the path.
+  enum Route : uint8_t { ROUTE_STATE, ROUTE_INFO, ROUTE_STATE_INFO, ROUTE_EFFECTS, ROUTE_FXDATA, ROUTE_PALX, ROUTE_PALETTES };
   struct RouteEntry { const char* path; Route route; };
   const RouteEntry ROUTES[] = {
-    { "/json/state", ROUTE_STATE },
-    { "/json/info",  ROUTE_INFO },
-    { "/json/si",    ROUTE_STATE_INFO },  // {"state":…,"info":…}, what /ws sends
+    { "/json/state",    ROUTE_STATE },
+    { "/json/info",     ROUTE_INFO },
+    { "/json/si",       ROUTE_STATE_INFO },  // {"state":…,"info":…}, what /ws sends
+    { "/json/effects",  ROUTE_EFFECTS },     // effect names
+    { "/json/fxdata",   ROUTE_FXDATA },      // effect parameters (the text after '@' in each effect's data)
+    { "/json/palx",     ROUTE_PALX },        // palette colors, one page at a time: ?page=<n>
+    { "/json/palettes", ROUTE_PALETTES },    // palette names, sent straight from flash
   };
+
+  // Value of a number parameter in a query ("page=2&x=1"), or fallback when it isn't there
+  int queryInt(const std::string& query, const char* name, int fallback) {
+    size_t nameLen = strlen(name);
+    for (size_t pos = 0; pos < query.size(); ) {
+      size_t end = query.find('&', pos);
+      if (end == std::string::npos) end = query.size();
+      if (end - pos > nameLen && query[pos + nameLen] == '=' && query.compare(pos, nameLen, name) == 0)
+        return atoi(query.c_str() + pos + nameLen + 1);
+      pos = end + 1;
+    }
+    return fallback;
+  }
 }
 
 // NimBLE host task: queue the write for loop(); WLED's state and JSON buffer aren't thread-safe
@@ -380,11 +398,29 @@ void BLEUsermod::handleRequest(const std::string& request) {
         return;
       }
       status = ble_proto::STATUS_METHOD_NOT_ALLOWED;
+    } else if (path == "/skin.css" && method == "GET") {
+      // As HTTP without an uploaded skin: 200 and empty CSS, because the page's start-up fails on a 404
+      // (loadSkinCSS() in index.js rejects on error). An uploaded skin isn't read yet (files over BLE: Task 16).
+      // TODO: rather make loadSkinCSS() accept a missing skin, and answer 404 here (upstream web UI change).
+      std::string meta = "Content-Type: ";
+      meta += CONTENT_TYPE_CSS;  // PROGMEM, but flash is memory-mapped on ESP32
+      meta += "\n\n";
+      startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(meta.begin(), meta.end()), true);
+      return;
     } else if (!path.empty() && path[0] == '/') {
+      size_t q = path.find('?');
+      std::string query = (q == std::string::npos) ? std::string() : path.substr(q + 1);
+      if (q != std::string::npos) path.resize(q);
       status = ble_proto::STATUS_NOT_FOUND;
       for (const RouteEntry& r : ROUTES) {
         if (path != r.path) continue;
-        status = (method == "GET") ? buildJson(r.route, body) : ble_proto::STATUS_METHOD_NOT_ALLOWED;
+        if (method != "GET") status = ble_proto::STATUS_METHOD_NOT_ALLOWED;
+        else if (r.route == ROUTE_PALETTES) {  // constant JSON in flash, as HTTP sends it: no copy in RAM
+          startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(), false,
+                       reinterpret_cast<const uint8_t*>(JSON_palette_names), strlen_P(JSON_palette_names));
+          return;
+        }
+        else status = buildJson(r.route, body, queryInt(query, "page", 0));
         break;
       }
     }
@@ -410,11 +446,15 @@ void BLEUsermod::sendStaticPage(const StaticPage& page, bool notModified) {
   else startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(body), true, page.data, page.len);
 }
 
-uint16_t BLEUsermod::buildJson(uint8_t route, std::vector<uint8_t>& out) {
+// page: only for ROUTE_PALX
+uint16_t BLEUsermod::buildJson(uint8_t route, std::vector<uint8_t>& out, int page) {
   if (!requestJSONBufferLock(USERMOD_ID_BLE)) return ble_proto::STATUS_BUSY;
   switch (route) {
-    case ROUTE_STATE: serializeState(pDoc->to<JsonObject>()); break;
-    case ROUTE_INFO:  serializeInfo(pDoc->to<JsonObject>());  break;
+    case ROUTE_STATE:   serializeState(pDoc->to<JsonObject>()); break;
+    case ROUTE_INFO:    serializeInfo(pDoc->to<JsonObject>());  break;
+    case ROUTE_EFFECTS: serializeModeNames(pDoc->to<JsonArray>()); break;
+    case ROUTE_PALX:    serializePalettes(pDoc->to<JsonObject>(), page); break;
+    case ROUTE_FXDATA:  serializeModeData(pDoc->to<JsonArray>()); break;
     default:
       serializeState(pDoc->createNestedObject("state"));
       serializeInfo(pDoc->createNestedObject("info"));
@@ -426,6 +466,20 @@ uint16_t BLEUsermod::buildJson(uint8_t route, std::vector<uint8_t>& out) {
   out.resize(len);
   releaseJSONBufferLock();
   return ble_proto::STATUS_OK;
+}
+
+// Same array as HTTP's /json/fxdata (respondModeData(), wled00/json.cpp): for each effect, the text after '@' in its
+// data, or "" without one; removed effects (empty data) are left out. HTTP writes it straight into its send buffer;
+// here it goes through the JSON buffer (about 10 KB for ~220 effects, well within its size on ESP32).
+void BLEUsermod::serializeModeData(JsonArray arr) {
+  char line[256];
+  for (size_t i = 0; i < strip.getModeCount(); i++) {
+    strncpy_P(line, strip.getModeData(i), sizeof(line) - 1);
+    line[sizeof(line) - 1] = '\0';
+    if (line[0] == '\0') continue;
+    char* params = strchr(line, '@');
+    arr.add(params ? params + 1 : line + strlen(line));  // char* (not const): ArduinoJson copies the text
+  }
 }
 
 void BLEUsermod::queueSiPush() {

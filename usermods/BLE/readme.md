@@ -78,7 +78,13 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 | `/json/info` | Same as HTTP `GET /json/info` |
 | `/json/state` | Same as HTTP `GET /json/state` |
 | `/json/si` | `{"state":…,"info":…}` (what `/ws` sends) |
+| `/json/effects` | Same as HTTP `GET /json/effects` (effect names) |
+| `/json/fxdata` | Same as HTTP `GET /json/fxdata` (effect parameters) |
+| `/json/palx?page=<n>` | Same as HTTP `GET /json/palx?page=<n>` (palette colors, one page at a time) |
+| `/json/palettes` | Same as HTTP `GET /json/palettes` (palette names) |
+| `/skin.css` | Empty CSS, as HTTP sends when no skin is uploaded (an uploaded skin isn't read over BLE yet) |
 | `/` | The web UI page (gzip), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. Unlike HTTP, always the UI: no welcome page on a new device, and an `/index.htm` uploaded to the board isn't used |
+| `/iro.js` | The color wheel script the page loads separately (gzip, header lines and ETag as for `/`) |
 
 Errors: 404 (unknown path), 405 (method other than `GET`), 400 (malformed line), 503 (busy). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
 
