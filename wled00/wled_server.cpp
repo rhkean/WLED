@@ -95,7 +95,7 @@ static void generateEtag(char *etag, uint16_t eTagSuffix) {
 // and the ETag HTTP sends for them. The page arrays are only available in this file: including the html_*.h headers
 // elsewhere would store a second copy. Returns false for paths without a compiled-in page.
 bool getStaticPage(const char *path, StaticPage &page) {
-  if (!strcmp_P(path, PSTR("/")) || !strcmp_P(path, PSTR("/index.htm"))) {
+  if (!strcmp_P(path, PSTR("/"))) {  // as HTTP: the UI is only served at "/" (/index.htm is 404 unless uploaded)
     page.data = PAGE_index; page.len = PAGE_index_length;
   } else return false;
   page.type = CONTENT_TYPE_HTML;

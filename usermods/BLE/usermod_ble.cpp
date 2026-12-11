@@ -446,7 +446,7 @@ void BLEUsermod::queueStatePush() {
     stateErrorStatus = 0;
   } else if (stateRequested || stateDirty) {
     std::vector<uint8_t> body;
-    if (buildJson(ROUTE_STATE, body) != ble_proto::STATUS_OK) return;  // JSON buffer busy: try again next loop
+    if (buildJson(ROUTE_STATE_INFO, body) != ble_proto::STATUS_OK) return;  // {"state","info"} as /ws sends; JSON buffer busy: try again next loop
     startMessage(CH_STATE, ble_proto::STATUS_OK, std::move(body));
     stateRequested = false;
     stateDirty = false;

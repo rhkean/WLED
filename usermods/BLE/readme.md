@@ -39,7 +39,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 2. Android: request MTU 517 (iOS negotiates by itself).
 3. Subscribe to **State** and **Request** (subscribing needs an encrypted link).
 4. Write `GET /json/info` to Request. `info.mac` is the device's Wi-Fi MAC (not its BLE address).
-5. Write `{"v":true}` to State: the current state comes back, and a new one after every change.
+5. Write `{"v":true}` to State: the current state and info come back, and new ones after every change.
 6. Write state patches (`{"on":true}`, `{"bri":128}`) to State.
 
 ## Configuration
@@ -60,17 +60,17 @@ Settings available in WLED web UI under "BLE" section (future versions):
 Neither is readable: answers can be larger than the 512 bytes a characteristic value can hold, so they always arrive as notifications.
 
 ### State
-Works like WLED's `/ws`, carrying `/json/state` only.
+Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `GET /json/si`.
 - **Write** one JSON object (max 512 bytes):
   - a patch, applied like `POST /json/state`: `{"on":false}`, `{"bri":128}`, `{"ps":3}`, `{"seg":[{"fx":9}]}`, …
-  - `{"v":true}` alone: send the current state now. A patch that includes `"v":true` also gets the state at once.
-- **Notify** the current state:
+  - `{"v":true}` alone: send the current state and info now. A patch that includes `"v":true` also gets them at once.
+- **Notify** the current state and info:
   - after `"v"` (write `{"v":true}` right after subscribing; there is no push on subscribe);
   - whenever WLED updates its `/ws` clients (any change from any source, at most once a second).
 - Errors: status 400 (invalid JSON) or 503 (busy; send again).
 
 ### Request
-- **Write** one request line (max 512 bytes): `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET /index.htm 1796845043-00-0000`.
+- **Write** one request line (max 512 bytes): `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET / 1796845043-00-0000`.
 - **Notify** the answer as one message.
 
 | Path | Answer |
@@ -78,7 +78,7 @@ Works like WLED's `/ws`, carrying `/json/state` only.
 | `/json/info` | Same as HTTP `GET /json/info` |
 | `/json/state` | Same as HTTP `GET /json/state` |
 | `/json/si` | `{"state":…,"info":…}` (what `/ws` sends) |
-| `/` or `/index.htm` | The web UI page (gzip), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current |
+| `/` | The web UI page (gzip), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. Unlike HTTP, always the UI: no welcome page on a new device, and an `/index.htm` uploaded to the board isn't used |
 
 Errors: 404 (unknown path), 405 (method other than `GET`), 400 (malformed line), 503 (busy). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
 
