@@ -616,6 +616,12 @@ void updateBaudRate(uint32_t rate);
 void initServer();
 void serveMessage(AsyncWebServerRequest* request, uint16_t code, const String& headl, const String& subl="", byte optionT=255);
 void serveJsonError(AsyncWebServerRequest* request, uint16_t code, uint16_t error);
+struct StaticPage {    // compiled-in web UI page (gzipped) and how to answer with it
+  const uint8_t* data; // in flash (PROGMEM)
+  size_t len;
+  const char* type;    // content type (PROGMEM)
+  int code;            // HTTP status: 200, or 401 for the PIN page
+};
 void serveSettings(AsyncWebServerRequest* request);
 void serveSettingsJS(AsyncWebServerRequest* request);
 

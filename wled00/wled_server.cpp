@@ -751,9 +751,9 @@ void serveSettingsJS(AsyncWebServerRequest* request)
 }
 
 
-void serveSettings(AsyncWebServerRequest* request) {
+// Settings page (SUBPAGE_...) for a path; the PIN page instead while the settings are locked
+static byte getSettingsSubPage(const String& url) {
   byte subPage = 0;
-  const String& url = request->url();
 
   if (url.indexOf("sett") >= 0) {
     if      (url.indexOf(F(".js"))  > 0) subPage = SUBPAGE_JS;
@@ -780,15 +780,17 @@ void serveSettings(AsyncWebServerRequest* request) {
 
   bool pinRequired = !correctPIN && strlen(settingsPIN) > 0 && (subPage > (WLED_WIFI_CONFIGURED ? SUBPAGE_MENU : SUBPAGE_WIFI) && subPage < SUBPAGE_LOCK);
   if (pinRequired) subPage = SUBPAGE_PINREQ; // require PIN (the PIN page sends it via /json/cfg, then reloads)
+  return subPage;
+}
 
+// Content to send for a sub page from getSettingsSubPage(), except SUBPAGE_JS and SUBPAGE_LOCK (not compiled-in pages).
+// Returns false if access is denied (WiFi settings while OTA is locked).
+static bool getSettingsPage(byte subPage, StaticPage& page) {
   // if OTA locked fail hard
-  if (subPage == SUBPAGE_WIFI && wifiLock && otaLock)
-  {
-    serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_ota), 254); return;
-  }
+  if (subPage == SUBPAGE_WIFI && wifiLock && otaLock) return false;
 
   int code = 200;
-  String contentType = FPSTR(CONTENT_TYPE_HTML);
+  const char* contentType = CONTENT_TYPE_HTML;
   const uint8_t* content;
   size_t len;
 
@@ -804,34 +806,50 @@ void serveSettings(AsyncWebServerRequest* request) {
 #endif
     case SUBPAGE_UM      :  content = PAGE_settings_um;   len = PAGE_settings_um_length;   break;
 #ifndef WLED_DISABLE_OTA
-    case SUBPAGE_UPDATE  :  content = PAGE_update;        len = PAGE_update_length;
-      #ifdef ARDUINO_ARCH_ESP32
-      if (request->hasArg(F("revert")) && inLocalSubnet(request->client()->remoteIP()) && Update.canRollBack()) {
-        doReboot = Update.rollBack();
-        if (doReboot) {
-          serveMessage(request, 200, F("Reverted to previous version!"), FPSTR(s_rebooting), 133);
-        } else {
-          serveMessage(request, 500, F("Rollback failed!"), F("Please reboot and retry."), 254);
-        }
-        return;
-      }
-      #endif
-      break;
+    case SUBPAGE_UPDATE  :  content = PAGE_update;        len = PAGE_update_length;        break;
 #endif
 #ifndef WLED_DISABLE_2D
     case SUBPAGE_2D      :  content = PAGE_settings_2D;   len = PAGE_settings_2D_length;   break;
 #endif
     case SUBPAGE_PINS    :  content = PAGE_settings_pininfo; len = PAGE_settings_pininfo_length; break;
-    case SUBPAGE_LOCK    : {
-      correctPIN = !strlen(settingsPIN); // lock if a pin is set
-      serveMessage(request, 200, strlen(settingsPIN) > 0 ? PSTR("Settings locked") : PSTR("No PIN set"), FPSTR(s_redirecting), 1);
-      return;
-    }
     case SUBPAGE_PINREQ  :  content = PAGE_settings_pin;  len = PAGE_settings_pin_length; code = 401;                 break;
-    case SUBPAGE_CSS     :  content = PAGE_settingsCss;   len = PAGE_settingsCss_length;  contentType = FPSTR(CONTENT_TYPE_CSS); break;
-    case SUBPAGE_JS      :  serveSettingsJS(request); return;
+    case SUBPAGE_CSS     :  content = PAGE_settingsCss;   len = PAGE_settingsCss_length;  contentType = CONTENT_TYPE_CSS; break;
     case SUBPAGE_WELCOME :  content = PAGE_welcome;       len = PAGE_welcome_length;       break;
     default:                content = PAGE_settings;      len = PAGE_settings_length;      break;
   }
-  handleStaticContent(request, "", code, contentType, content, len);
+  page = { content, len, contentType, code };
+  return true;
+}
+
+
+void serveSettings(AsyncWebServerRequest* request) {
+  const byte subPage = getSettingsSubPage(request->url());
+
+  if (subPage == SUBPAGE_JS) {
+    serveSettingsJS(request);
+    return;
+  }
+  if (subPage == SUBPAGE_LOCK) {
+    correctPIN = !strlen(settingsPIN); // lock if a pin is set
+    serveMessage(request, 200, strlen(settingsPIN) > 0 ? PSTR("Settings locked") : PSTR("No PIN set"), FPSTR(s_redirecting), 1);
+    return;
+  }
+#if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
+  if (subPage == SUBPAGE_UPDATE && request->hasArg(F("revert")) && inLocalSubnet(request->client()->remoteIP()) && Update.canRollBack()) {
+    doReboot = Update.rollBack();
+    if (doReboot) {
+      serveMessage(request, 200, F("Reverted to previous version!"), FPSTR(s_rebooting), 133);
+    } else {
+      serveMessage(request, 500, F("Rollback failed!"), F("Please reboot and retry."), 254);
+    }
+    return;
+  }
+#endif
+
+  StaticPage page;
+  if (!getSettingsPage(subPage, page)) {
+    serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_ota), 254);
+    return;
+  }
+  handleStaticContent(request, "", page.code, FPSTR(page.type), page.data, page.len);
 }
