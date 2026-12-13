@@ -207,6 +207,7 @@ void serializeJsonTarget(JsonTarget target, const RequestData& req, JsonVariant 
 void serveJson(RequestData& req);
 int receiveConfig(char* json, uint8_t lockModule);
 // AI: end
+size_t buildLiveLeds(uint8_t* buffer, size_t bufSize);
 #ifdef WLED_ENABLE_JSONLIVE
 bool serveLiveLeds(AsyncWebServerRequest* request, uint32_t wsClient = 0);
 #endif

@@ -56,6 +56,10 @@ static const char _omggif_js[]       PROGMEM = "/omggif.js";
 static const char _style_css[]       PROGMEM = "/style.css";
 static const char _favicon_ico[]     PROGMEM = "/favicon.ico";
 static const char _cpal_htm[]        PROGMEM = "/cpal.htm";
+static const char _liveview[]        PROGMEM = "/liveview";
+#if defined(WLED_ENABLE_WEBSOCKETS) && !defined(WLED_DISABLE_2D)
+static const char _liveview2D[]      PROGMEM = "/liveview2D";
+#endif
 static const char _pixart_htm[]      PROGMEM = "/pixart.htm";
 static const char _pxmagic_htm[]     PROGMEM = "/pxmagic.htm";
 static const char _pixelforge_htm[]  PROGMEM = "/pixelforge.htm";
@@ -402,6 +406,10 @@ static const Route routes[] PROGMEM = {
   { _style_css,      sendStaticPage, { PAGE_settingsCss, PAGE_settingsCss_length, CONTENT_TYPE_CSS, 200, true, _style_css } },
   { _favicon_ico,    sendStaticPage, { favicon,          favicon_length,          s_content_type_ico, 200, false, _favicon_ico } }, // not gzipped
   { _cpal_htm,       sendStaticPage, { PAGE_cpal,        PAGE_cpal_length,        CONTENT_TYPE_HTML, 200, true, _cpal_htm } },
+  { _liveview,       sendStaticPage, { PAGE_liveview,    PAGE_liveview_length,    CONTENT_TYPE_HTML } },
+#if defined(WLED_ENABLE_WEBSOCKETS) && !defined(WLED_DISABLE_2D)
+  { _liveview2D,     sendStaticPage, { PAGE_liveviewws2D, PAGE_liveviewws2D_length, CONTENT_TYPE_HTML } },
+#endif
 #ifdef WLED_ENABLE_GIF
   { _omggif_js,      sendStaticPage, { JS_omggif,        JS_omggif_length,        CONTENT_TYPE_JAVASCRIPT, 200, true, _omggif_js } },
 #endif
@@ -425,17 +433,6 @@ void initServer()
   DefaultHeaders::Instance().addHeader(F("Access-Control-Allow-Origin"), "*");
   DefaultHeaders::Instance().addHeader(F("Access-Control-Allow-Methods"), "*");
   DefaultHeaders::Instance().addHeader(F("Access-Control-Allow-Headers"), "*");
-
-#ifdef WLED_ENABLE_WEBSOCKETS
-  #ifndef WLED_DISABLE_2D 
-  server.on(F("/liveview2D"), HTTP_GET, [](AsyncWebServerRequest *request) {
-    handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_liveviewws2D, PAGE_liveviewws2D_length);
-  });
-  #endif
-#endif
-  server.on(F("/liveview"), HTTP_GET, [](AsyncWebServerRequest *request) {
-    handleStaticContent(request, "", 200, FPSTR(CONTENT_TYPE_HTML), PAGE_liveview, PAGE_liveview_length);
-  });
 
   for (const Route& entry : routes) {
     server.on(FPSTR(pgm_read_ptr(&entry.path)), HTTP_GET, [&entry](AsyncWebServerRequest *request) {

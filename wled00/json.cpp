@@ -1558,6 +1558,59 @@ void serveJson(RequestData& req)
 }
 // AI: end
 
+// Writes the current LED colors for "Peek" into buffer: 'L', version 1, then R, G, B for each LED; for a matrix
+// version 2, width and height come first. Returns the length it needs; writes nothing if bufSize is smaller.
+size_t buildLiveLeds(uint8_t* buffer, size_t bufSize)
+{
+  size_t used = strip.getLengthTotal();
+#ifdef ESP8266
+  const size_t MAX_LIVE_LEDS_WS = 256U;
+#else
+  const size_t MAX_LIVE_LEDS_WS = 1024U;
+#endif
+  size_t n = ((used -1)/MAX_LIVE_LEDS_WS) +1; //only serve every n'th LED if count over MAX_LIVE_LEDS_WS
+  size_t pos = 2;  // start of data
+#ifndef WLED_DISABLE_2D
+  if (strip.isMatrix) {
+    // ignore anything behid matrix (i.e. extra strip)
+    used = Segment::maxWidth*Segment::maxHeight; // always the size of matrix (more or less than strip.getLengthTotal())
+    n = 1;
+    if (used > MAX_LIVE_LEDS_WS) n = 2;
+    if (used > MAX_LIVE_LEDS_WS*4) n = 4;
+    pos = 4;
+  }
+#endif
+  const size_t needed = pos + (used/n)*3;
+  if (!buffer || bufSize < needed) return needed;
+
+  buffer[0] = 'L';
+  buffer[1] = 1; //version
+
+#ifndef WLED_DISABLE_2D
+  if (strip.isMatrix) {
+    buffer[1] = 2; //version
+    buffer[2] = Segment::maxWidth/n;
+    buffer[3] = Segment::maxHeight/n;
+  }
+#endif
+
+  for (size_t i = 0; pos < needed -2; i += n)
+  {
+#ifndef WLED_DISABLE_2D
+    if (strip.isMatrix && n>1 && (i/Segment::maxWidth)%n) i += Segment::maxWidth * (n-1);
+#endif
+    uint32_t c = strip.getPixelColor(i); // note: LEDs mapped outside of valid range are set to black
+    uint8_t r = R(c);
+    uint8_t g = G(c);
+    uint8_t b = B(c);
+    uint8_t w = W(c);
+    buffer[pos++] = bri ? qadd8(w, r) : 0; //R, add white channel to RGB channels as a simple RGBW -> RGB map
+    buffer[pos++] = bri ? qadd8(w, g) : 0; //G
+    buffer[pos++] = bri ? qadd8(w, b) : 0; //B
+  }
+  return needed;
+}
+
 #ifdef WLED_ENABLE_JSONLIVE
 #define MAX_LIVE_LEDS 256
 
