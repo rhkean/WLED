@@ -184,13 +184,12 @@ static String dmxProcessor(const String& var)
 }
 #endif
 
-static String msgProcessor(const String& var)
+// The text that replaces %MSG% in PAGE_msg
+static String messageText(const String& headl, const String& subl, uint32_t optt)
 {
-  if (var == "MSG") {
-    String messageBody = messageHead;
+    String messageBody = headl;
     messageBody += F("</h2>");
-    messageBody += messageSub;
-    uint32_t optt = optionType;
+    messageBody += subl;
 
     if (optt < 60) //redirect to settings after optionType seconds
     {
@@ -213,7 +212,11 @@ static String msgProcessor(const String& var)
       messageBody += F("<br><br><button type=\"button\" class=\"bt\" onclick=\"B()\">Back</button>");
     }
     return messageBody;
-  }
+}
+
+static String msgProcessor(const String& var)
+{
+  if (var == "MSG") return messageText(messageHead, messageSub, optionType);
   return String();
 }
 
@@ -372,9 +375,18 @@ class HttpRequestData : public RequestData {
     void send(const StaticPage& page) override {
       handleStaticContent(_request, page.file ? String(FPSTR(page.file)) : String(), page.code, FPSTR(page.type), page.data, page.len, page.gzip);
     }
+    Print& beginText(int code, const char* type) override {
+      _text = _request->beginResponseStream(FPSTR(type));
+      _text->setCode(code);
+      _text->addHeader(FPSTR(s_cache_control), FPSTR(s_no_store));
+      _text->addHeader(FPSTR(s_expires), F("0"));
+      return *_text;
+    }
+    void endText() override { _request->send(_text); }
     AsyncWebServerRequest* http() override { return _request; }
   private:
     AsyncWebServerRequest* _request;
+    AsyncResponseStream* _text = nullptr;
 };
 
 // Route handlers: page is the route's page from the table, for handlers that need one
@@ -425,6 +437,7 @@ static const Route routes[] PROGMEM = {
   #endif
 #endif
 };
+
 // AI: end
 
 void initServer()
@@ -720,30 +733,43 @@ void serveJsonError(AsyncWebServerRequest* request, uint16_t code, uint16_t erro
 }
 
 
-void serveSettingsJS(AsyncWebServerRequest* request)
+// serveMessage() for route handlers
+static void serveMessage(RequestData& req, uint16_t code, const String& headl, const String& subl, byte optionT)
 {
-  if (request->url().indexOf(FPSTR(_common_js)) > 0) {
-    handleStaticContent(request, FPSTR(_common_js), 200, FPSTR(CONTENT_TYPE_JAVASCRIPT), JS_common, JS_common_length);
+  if (req.http()) {
+    serveMessage(req.http(), code, headl, subl, optionT);
     return;
   }
-  byte subPage = request->arg(F("p")).toInt();
+  String page = FPSTR(PAGE_msg);
+  page.replace(F("%MSG%"), messageText(headl, subl, optionT));
+  req.beginText(code, CONTENT_TYPE_HTML).print(page);
+  req.endText();
+}
+
+
+static void serveSettingsJS(RequestData& req)
+{
+  if (req.path().indexOf(FPSTR(_common_js)) > 0) { // the settings pages load it relative to their own path
+    req.send({ JS_common, JS_common_length, CONTENT_TYPE_JAVASCRIPT, 200, true, _common_js });
+    return;
+  }
+  byte subPage = req.arg(F("p")).toInt();
   if (subPage > SUBPAGE_LAST) {
-    request->send_P(501, FPSTR(CONTENT_TYPE_JAVASCRIPT), PSTR("alert('Settings for this request are not implemented.');"));
+    req.beginText(501, CONTENT_TYPE_JAVASCRIPT).print(F("alert('Settings for this request are not implemented.');"));
+    req.endText();
     return;
   }
   if (subPage > 0 && !correctPIN && strlen(settingsPIN)>0) {
-    request->send_P(401, FPSTR(CONTENT_TYPE_JAVASCRIPT), PSTR("alert('PIN incorrect.');"));
+    req.beginText(401, CONTENT_TYPE_JAVASCRIPT).print(F("alert('PIN incorrect.');"));
+    req.endText();
     return;
   }
-  
-  AsyncResponseStream *response = request->beginResponseStream(FPSTR(CONTENT_TYPE_JAVASCRIPT));
-  response->addHeader(FPSTR(s_cache_control), FPSTR(s_no_store));
-  response->addHeader(FPSTR(s_expires), F("0"));
 
-  response->print(F("function GetV(){var d=document;"));
-  getSettingsJS(subPage, *response);
-  response->print(F("}"));
-  request->send(response);
+  Print& script = req.beginText(200, CONTENT_TYPE_JAVASCRIPT);
+  script.print(F("function GetV(){var d=document;"));
+  getSettingsJS(subPage, script);
+  script.print(F("}"));
+  req.endText();
 }
 
 
@@ -821,19 +847,19 @@ static bool getSettingsPage(byte subPage, StaticPage& page) {
 // Route handler (see routes[]): the page depends on the path and the locks, so the table has none (page is unused)
 static void serveSettings(const StaticPage*, RequestData& req) {
   const byte subPage = getSettingsSubPage(req.path());
-  AsyncWebServerRequest* request = req.http();
 
   if (subPage == SUBPAGE_JS) {
-    serveSettingsJS(request);
+    serveSettingsJS(req);
     return;
   }
   if (subPage == SUBPAGE_LOCK) {
     correctPIN = !strlen(settingsPIN); // lock if a pin is set
-    serveMessage(request, 200, strlen(settingsPIN) > 0 ? PSTR("Settings locked") : PSTR("No PIN set"), FPSTR(s_redirecting), 1);
+    serveMessage(req, 200, strlen(settingsPIN) > 0 ? PSTR("Settings locked") : PSTR("No PIN set"), FPSTR(s_redirecting), 1);
     return;
   }
 #if defined(ARDUINO_ARCH_ESP32) && !defined(WLED_DISABLE_OTA)
-  if (subPage == SUBPAGE_UPDATE && request->hasArg(F("revert")) && inLocalSubnet(request->client()->remoteIP()) && Update.canRollBack()) {
+  AsyncWebServerRequest* request = req.http(); // rollback: only through the web server, it depends on the client's address
+  if (request && subPage == SUBPAGE_UPDATE && request->hasArg(F("revert")) && inLocalSubnet(request->client()->remoteIP()) && Update.canRollBack()) {
     doReboot = Update.rollBack();
     if (doReboot) {
       serveMessage(request, 200, F("Reverted to previous version!"), FPSTR(s_rebooting), 133);
@@ -846,7 +872,7 @@ static void serveSettings(const StaticPage*, RequestData& req) {
 
   StaticPage page;
   if (!getSettingsPage(subPage, page)) {
-    serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_ota), 254);
+    serveMessage(req, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_ota), 254);
     return;
   }
   req.send(page);

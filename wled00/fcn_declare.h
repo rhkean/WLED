@@ -645,10 +645,11 @@ class RequestData {
     virtual bool hasArg(const __FlashStringHelper* name) const = 0;
     virtual String arg(const __FlashStringHelper* name) const = 0; // empty if missing
     virtual void send(const StaticPage& page) = 0;
+    virtual Print& beginText(int code, const char* type) = 0; // generated text (type: PROGMEM), never cached: print it to the result...
+    virtual void endText() = 0;                               // ...then send it
     virtual AsyncWebServerRequest* http() { return nullptr; } // only for requests to the web server
 };
 // AI: end
-void serveSettingsJS(AsyncWebServerRequest* request);
 
 //ws.cpp
 void handleWs();
