@@ -364,6 +364,7 @@ class HttpRequestData : public RequestData {
     HttpRequestData(AsyncWebServerRequest* request) : _request(request) {}
     const String& path() const override { return _request->url(); }
     bool hasArg(const __FlashStringHelper* name) const override { return _request->hasArg(name); }
+    String arg(const __FlashStringHelper* name) const override { return _request->arg(name); }
     void send(const StaticPage& page) override {
       handleStaticContent(_request, page.file ? String(FPSTR(page.file)) : String(), page.code, FPSTR(page.type), page.data, page.len, page.gzip);
     }
@@ -459,7 +460,8 @@ void initServer()
 
   const static char _json[] PROGMEM = "/json";
   server.on(FPSTR(_json), HTTP_GET, [](AsyncWebServerRequest *request){
-    serveJson(request);
+    HttpRequestData req(request);
+    serveJson(req);
   });
 
   AsyncCallbackJsonWebHandler* handler = new AsyncCallbackJsonWebHandler(FPSTR(_json), [](AsyncWebServerRequest *request) {
@@ -521,7 +523,8 @@ void initServer()
         // publish state to MQTT as requested in wled#4643 even if only WS response selected
         publishMqtt();
         #endif
-        serveJson(request);
+        HttpRequestData req(request);
+        serveJson(req);
         return; //if JSON contains "v"
       } else {
         configNeedsWrite = true; //Save new settings to FS
