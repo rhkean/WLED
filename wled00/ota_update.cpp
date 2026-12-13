@@ -438,6 +438,12 @@ void writeOTA(UpdateContext* context, size_t index, uint8_t *data, size_t len, b
   }
 }
 
+#ifdef WLED_ENABLE_BLE
+bool hasOTAFailed(const UpdateContext* context) {
+  return context->errorMessage.length() || Update.hasError();
+}
+#endif
+
 void markOTAvalid() {
   #ifndef ESP8266
   const esp_partition_t* running = esp_ota_get_running_partition();

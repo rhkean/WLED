@@ -17,6 +17,10 @@
   #warning "BLE usermod: BLE_ALLOW_LEGACY_PAIRING has no effect while MYNEWT_VAL_BLE_SM_LEGACY=0; remove that flag from build_flags"
 #endif
 
+#ifndef WLED_ENABLE_BLE
+  #error "BLE usermod: add -D WLED_ENABLE_BLE to build_flags, WLED's own files need it too"
+#endif
+
 // Use this for every writable characteristic: writes and subscriptions always need a paired, encrypted link.
 // WRITE_NR = without response: several writes fit in one connection event, so long requests arrive much faster.
 #define BLE_PROP_WRITE  (NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC)
@@ -77,6 +81,7 @@ void BLEUsermod::loop() {
   }
   askForFastest();
   processInbox();     // the phone's request
+  writeFirmware();    // an update that is arriving
   queueSiPush();   // state changed, subscribed, or asked for
   sendChunks();       // a few notifications per loop
   // AI: end
@@ -288,11 +293,21 @@ void BLEUsermod::receiveRequest(const uint8_t* data, size_t len) {
   if (flags & FLAG_FIRST) {
     requestPartial = std::string();
     requestPartialLen = 0;
+    firmwareLen = 0;
     if (len < FLAGS_LEN + HEADER_LEN) { requestErrorStatus = STATUS_BAD_REQUEST; return; }
     const size_t total = data[3] | data[4] << 8 | data[5] << 16 | static_cast<size_t>(data[6]) << 24;
     if (total == 0) { requestErrorStatus = STATUS_BAD_REQUEST; return; }
-    static const char upload[] = "POST /upload";  // limited by the free memory only
-    const bool isUpload = len >= FLAGS_LEN + HEADER_LEN + strlen(upload) && memcmp(part + FLAGS_LEN + HEADER_LEN, upload, strlen(upload)) == 0;
+    const std::string line(part + FLAGS_LEN + HEADER_LEN, strnlen(part + FLAGS_LEN + HEADER_LEN, len - FLAGS_LEN - HEADER_LEN));
+    const size_t lineLen = line.find('\n');
+    if (line.compare(0, lineLen, "POST /update") == 0 || line.compare(0, 13, "POST /update?") == 0) {  // not collected: see writeFirmware()
+      if (lineLen == std::string::npos || total <= lineLen + 1) { requestErrorStatus = STATUS_BAD_REQUEST; return; }
+      firmwareLen = total - lineLen - 1;
+      requestPartial.assign(part + FLAGS_LEN + HEADER_LEN + lineLen + 1, len - FLAGS_LEN - HEADER_LEN - lineLen - 1);
+      requestInbox = line.substr(0, lineLen);
+      requestWaiting = true;
+      return;
+    }
+    const bool isUpload = line.compare(0, 12, "POST /upload") == 0;  // limited by the free memory only
     if (total > MAX_REQUEST_LEN && !isUpload) { requestErrorStatus = STATUS_PAYLOAD_TOO_LARGE; return; }
     if (total > getContiguousFreeHeap() || getContiguousFreeHeap() - total < MIN_HEAP_SIZE) {
       requestErrorStatus = isUpload ? STATUS_PAYLOAD_TOO_LARGE : STATUS_BUSY;
@@ -303,12 +318,18 @@ void BLEUsermod::receiveRequest(const uint8_t* data, size_t len) {
     part += FLAGS_LEN + HEADER_LEN;
     len -= FLAGS_LEN + HEADER_LEN;
   } else if ((flags & ~FLAG_LAST) == 0) {
-    if (requestPartialLen == 0) return;  // rest of a refused request
     part += FLAGS_LEN;
     len -= FLAGS_LEN;
+    if (firmwareLen) {
+      requestPartial.append(part, len);
+      if (requestPartial.size() > UPDATE_WINDOW) { firmwareLen = 0; requestErrorStatus = STATUS_PAYLOAD_TOO_LARGE; }  // the phone didn't wait
+      return;
+    }
+    if (requestPartialLen == 0) return;  // rest of a refused request
   } else {  // plain text
     requestPartial = std::string();
     requestPartialLen = 0;
+    firmwareLen = 0;
     requestInbox.assign(part, len);
     requestWaiting = true;
     return;
@@ -354,8 +375,10 @@ void BLEUsermod::resetLink() {
     requestWaiting = false;
     requestPartial = std::string();
     requestPartialLen = 0;
+    firmwareLen = 0;
     requestErrorStatus = 0;
   }
+  dropUpdate();
   for (uint8_t ch = 0; ch < CH_COUNT; ch++) {
     subscribed[ch] = false;
     tx[ch] = TxMessage();  // also frees the body
@@ -576,6 +599,118 @@ void BLEUsermod::sendLiveLeds(BleRequestData& req) {
   startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(answer));
 }
 
+// WLED leaves WiFi off while the update is running (WLED::handleConnection()), then restarts
+static void switchWifiOff() {
+  MDNS.end();  // first, as in WLED::initConnection(): it would use the closed connection
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  apActive = false;
+  interfacesInited = false;
+}
+
+void BLEUsermod::answerText(uint16_t status, const String& text) {
+  startMessage(CH_REQUEST, status, std::vector<uint8_t>(text.begin(), text.end()));
+}
+
+// POST /update?skipValidation=1: starts a firmware update, the same rules as over HTTP. The firmware follows, see writeFirmware()
+void BLEUsermod::receiveUpdate(BleRequestData& req) {
+  dropUpdate();  // one that the phone gave up
+  uint16_t status = ble_proto::STATUS_BAD_REQUEST;
+  String error;
+  size_t len;
+  {
+    std::lock_guard<std::mutex> lock(inboxMutex);
+    len = firmwareLen;
+  }
+  #ifdef WLED_DISABLE_OTA
+  status = ble_proto::STATUS_NOT_IMPLEMENTED;
+  error = F("This build does not support OTA update.");
+  #else
+  if (len == 0) error = F("No firmware");
+  else if (getOTALock()) {
+    status = ble_proto::STATUS_UNAUTHORIZED;
+    error = getOTALock();
+  } else if (Update.isRunning()) {
+    status = ble_proto::STATUS_BUSY;
+    error = F("Another update is running");
+  } else {
+    update = createOTA();
+    if (update && beginOTA(update, len, req.arg(F("skipValidation")) == "1")) {
+      switchWifiOff();  // about twice as fast without
+      firmwareWritten = 0;
+      confirmFirmware();
+      return;
+    }
+    status = ble_proto::STATUS_INTERNAL_ERROR;
+    error = getOTAResult(update).second;
+    dropUpdate();
+  }
+  #endif
+  {
+    std::lock_guard<std::mutex> lock(inboxMutex);
+    firmwareLen = 0;  // ignore what still arrives
+  }
+  answerText(status, error);
+}
+
+// Tells the phone how much of the firmware it may send by now (the request line isn't counted, so it's a little less)
+void BLEUsermod::confirmFirmware() {
+  firmwareConfirmed = firmwareWritten;
+  lastFirmwareWrite = millis();
+  answerText(ble_proto::STATUS_CONTINUE, String(firmwareWritten + UPDATE_WINDOW));
+}
+
+// Writes what has arrived of the firmware to flash
+void BLEUsermod::writeFirmware() {
+  if (!update) return;
+  std::string part;
+  size_t len;
+  {
+    std::lock_guard<std::mutex> lock(inboxMutex);
+    if (requestWaiting) return;  // the data belongs to that request
+    len = firmwareLen;
+    if (len) part.swap(requestPartial);
+  }
+  if (len == 0) {  // the phone gave up
+    dropUpdate();
+    return;
+  }
+  String error;
+  if (part.empty()) {
+    if (millis() - lastFirmwareWrite < UPDATE_TIMEOUT_MS) return;
+    error = F("No more data arrived");
+  } else {
+    const bool isLast = firmwareWritten + part.size() >= len;
+    writeOTA(update, firmwareWritten, reinterpret_cast<uint8_t*>(&part[0]), part.size(), isLast);
+    firmwareWritten += part.size();
+    lastFirmwareWrite = millis();
+    if (!isLast && !hasOTAFailed(update)) {
+      if (firmwareWritten - firmwareConfirmed >= UPDATE_STEP) confirmFirmware();
+      return;
+    }
+    error = getOTAResult(update).second;  // empty: done
+  }
+  {
+    std::lock_guard<std::mutex> lock(inboxMutex);
+    firmwareLen = 0;
+    requestPartial = std::string();
+  }
+  doReboot = true;  // also after an error: gets WiFi back
+  if (error.length() > 0) {
+    answerText(ble_proto::STATUS_INTERNAL_ERROR, error);
+    dropUpdate();
+  } else answerText(ble_proto::STATUS_OK, F("Update successful! Rebooting now..."));
+}
+
+// Ends an update that isn't complete: the current firmware stays active. Restarts WLED, also to get WiFi back
+void BLEUsermod::dropUpdate() {
+  if (!update) return;
+  DEBUG_PRINTF_P(PSTR("BLE: update dropped after %u bytes\n"), firmwareWritten);
+  endOTA(update);
+  update = nullptr;
+  doReboot = true;
+}
+
 // Takes the text up to the next separator (or all of it) off the start of text
 static std::string takeUntil(std::string& text, char separator) {
   const size_t end = text.find(separator);
@@ -598,6 +733,7 @@ void BLEUsermod::handleRequest(std::string& request) {
     { "POST", "/json/state",   &BLEUsermod::receiveState },
     { "POST", "/json/si",      &BLEUsermod::receiveState },
     { "POST", "/upload",       &BLEUsermod::receiveUpload },
+    { "POST", "/update",       &BLEUsermod::receiveUpdate },
     { "GET",  "/json",         &BLEUsermod::sendJson },
     { "GET",  "/presets.json", &BLEUsermod::sendPresets },
     { "GET",  "/skin.css",     &BLEUsermod::sendSkin },

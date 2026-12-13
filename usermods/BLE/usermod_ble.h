@@ -3,6 +3,7 @@
 #define USERMOD_BLE_H
 
 #include "wled.h"
+#include "ota_update.h"  // wled.h leaves it out with WLED_DISABLE_OTA
 #include <mutex>
 #include <string>
 #include <vector>
@@ -96,6 +97,16 @@ class BLEUsermod : public Usermod {
     uint16_t requestErrorStatus = 0;        // refused before it was complete (0 = none)
     static const size_t MAX_REQUEST_LEN = 16384;  // as over HTTP (AsyncCallbackJsonWebHandler); uploads: free memory
 
+    // Firmware update: written to flash by loop() as it arrives, see ble_characteristics.h
+    static const size_t UPDATE_WINDOW = 16384;         // the phone may send this much more than what is written
+    static const size_t UPDATE_STEP = 4096;            // tell the phone after writing this much
+    static const uint32_t UPDATE_TIMEOUT_MS = 10000;   // drop the update if nothing arrives for this long
+    UpdateContext* update = nullptr;
+    size_t firmwareLen = 0;                 // 0 = none arriving; its data goes through requestPartial (inboxMutex)
+    size_t firmwareWritten = 0;
+    size_t firmwareConfirmed = 0;           // firmwareWritten when the phone was last told
+    uint32_t lastFirmwareWrite = 0;
+
     volatile bool subscribed[CH_COUNT] = {};
     volatile uint16_t peerHandle = 0;
     volatile bool linkActive = false;       // something to clean up when the phone disconnects
@@ -163,12 +174,17 @@ class BLEUsermod : public Usermod {
     void receiveSettings(BleRequestData& req);
     void receiveState(BleRequestData& req);
     void receiveUpload(BleRequestData& req);
+    void receiveUpdate(BleRequestData& req);
     void sendJson(BleRequestData& req);
     void sendPresets(BleRequestData& req);
     void sendSkin(BleRequestData& req);
     void sendLiveLeds(BleRequestData& req);
     void sendChunks();
     bool sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk);
+    void answerText(uint16_t status, const String& text);
+    void writeFirmware();
+    void confirmFirmware();
+    void dropUpdate();
     void askForFastest();
     void resetLink();
     // AI: end

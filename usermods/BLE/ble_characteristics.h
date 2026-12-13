@@ -21,6 +21,10 @@
 // A request longer than one write is sent the same way, in several writes: the first one has the flags,
 // two unused bytes (0) in place of the status, and the full length. Shorter requests are written as plain text;
 // their first byte is a letter, never a flags byte (0x80, 0x00 or 0x40).
+//
+// A firmware update ("POST /update") is too long to collect in memory, so it's written to flash as it arrives. The phone
+// sends the first write, then waits: the board answers with STATUS_CONTINUE messages, whose body says up to which byte
+// of the request the phone may send by now (decimal text). Any other status is the final answer, also before the end.
 namespace ble_proto {
   constexpr uint8_t FLAG_FIRST = 0x80;  // first chunk of a message (carries the header)
   constexpr uint8_t FLAG_LAST  = 0x40;  // last chunk of a message (both flags set: single-chunk message)
@@ -35,6 +39,7 @@ namespace ble_proto {
   constexpr uint16_t MTU_PREFERRED       = 517;  // what the board offers (Android's maximum request)
 
   // HTTP-style status codes in the message header
+  constexpr uint16_t STATUS_CONTINUE           = 100;  // firmware update: send more (see above)
   constexpr uint16_t STATUS_OK                 = 200;
   constexpr uint16_t STATUS_NOT_MODIFIED       = 304;  // file request with the current ETag: header lines only, no content
   constexpr uint16_t STATUS_BAD_REQUEST        = 400;  // unparseable request line or JSON
@@ -42,6 +47,7 @@ namespace ble_proto {
   constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
   constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // method the path doesn't take
   constexpr uint16_t STATUS_PAYLOAD_TOO_LARGE  = 413;  // request longer than MAX_REQUEST_LEN, or upload that doesn't fit in memory
+  constexpr uint16_t STATUS_INTERNAL_ERROR     = 500;  // firmware update failed
   constexpr uint16_t STATUS_NOT_IMPLEMENTED    = 501;  // unknown /json path
   constexpr uint16_t STATUS_INSUFFICIENT_STORAGE = 507;  // upload that doesn't fit in the board's storage
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too little memory; retry

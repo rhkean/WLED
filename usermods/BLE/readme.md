@@ -16,7 +16,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 ### Installation
 
 1. This usermod is included in custom builds with the `BLE` identifier
-2. Add `BLE` to `custom_usermods` in platformio.ini or platformio_override.ini
+2. Add `BLE` to `custom_usermods` in platformio.ini or platformio_override.ini, and `-D WLED_ENABLE_BLE` to `build_flags`
 3. Build and flash to your ESP32-S3 (or ESP32 with sufficient space)
 
 ### Initial Pairing
@@ -81,6 +81,7 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 | `/live` | The current LED colors for Peek, binary, in the format of the WebSocket's `{"lv":true}`: `L`, version (1; 2 = matrix, then width and height), then R, G, B per LED. One picture per request |
 | `/edit` | The file editor and its functions (`?func=list`, `edit`, `download`, `delete`), as over HTTP: 401 while the settings are locked, 403 for the file with the passwords. `download` adds a `Content-Disposition` header line with the file's name |
 | `POST /upload?name=<file name>` | Stores the body as a file, as an upload over HTTP does (without its multipart format). 401 while the settings are locked, 413 if it doesn't fit in the board's free memory, 507 if its storage is full |
+| `POST /update` | Firmware update, the body is the .bin file. `?skipValidation=1` accepts another release name. 401 while the settings or updates are locked, 500 with the reason if it fails. WiFi is off while it runs. The board restarts afterwards, also if the update has failed. See Message framing |
 | `/skin.css` | The uploaded skin, or empty CSS as over HTTP |
 | Any other file in the board's storage, e.g. `/cfg.json` | The file, as over HTTP (never the one with the passwords) |
 | `/` | The web UI page (gzip), or the welcome page on a new device as over HTTP (`/?sliders` skips it), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. An uploaded `/index.htm` is sent instead, without ETag |
@@ -120,7 +121,9 @@ other writes: [0x00][request ...]
 last write:   [0x40][request ...]
 ```
 
-Status codes are HTTP-style (200, 304, 400, 401, 403, 404, 405, 413, 501, 503). Error messages have an empty body. To reassemble, start a new buffer on a first chunk (dropping any unfinished one), append each chunk's body bytes, and parse the JSON after the last chunk. Constants: `ble_characteristics.h`.
+**Firmware updates** are too long to collect in memory, so the board writes them to flash as they arrive. The phone sends the first write and then waits for messages with status 100. Their body says up to which byte of the request it may send by now, e.g. `20480`; the board sends the next one after writing 4 KB. Any other status is the final answer, also before the end. The update is dropped, and the board restarts with its current firmware, when the phone disconnects, sends another request, or sends nothing for 10 seconds.
+
+Status codes are HTTP-style (100, 200, 304, 400, 401, 403, 404, 405, 413, 500, 501, 503). Error messages have an empty body, except for uploads and updates. To reassemble, start a new buffer on a first chunk (dropping any unfinished one), append each chunk's body bytes, and parse the JSON after the last chunk. Constants: `ble_characteristics.h`.
 
 ## Build Flags
 

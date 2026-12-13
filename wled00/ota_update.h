@@ -43,6 +43,13 @@ bool beginOTA(UpdateContext* context, size_t updateSize, bool skipValidation);
  */
 void writeOTA(UpdateContext* context, size_t index, uint8_t *data, size_t len, bool isFinal);
 
+#ifdef WLED_ENABLE_BLE
+/**
+ *  Whether the update has failed, so that the rest needn't be sent. getOTAResult() has the error message.
+ */
+bool hasOTAFailed(const UpdateContext* context);
+#endif
+
 /**
  *  End the update and release the context. An incomplete update is dropped, and the current firmware stays active.
  */
