@@ -12,7 +12,7 @@
 		// POST /json/cfg ("sv":false: nothing to save); once accepted, reloading gets the page that was asked for.
 		function S(e) {
 			e.preventDefault();
-			let m = d.getElementById("msg");
+			let m = d.getElementById("pinMsg");
 			fetch(location.pathname.replace(/(settings|update).*$/, "") + "json/cfg", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({pin:d.Sf.PIN.value, sv:false})})
 			.then(r => { if (r.ok) location.reload(); else m.textContent = r.status == 401 ? "PIN rejected (wait 3 seconds between attempts)" : "Error " + r.status; })
 			.catch(() => m.textContent = "Connection error");
@@ -28,7 +28,7 @@
 	<div class="sec">
 		<h2>Please enter settings PIN code</h2>
 		<input type="password" name="PIN" size="4" maxlength="4" minlength="4" pattern="[0-9]*" inputmode="numeric" autofocus>
-		<div id="msg" class="warn"></div><hr>
+		<div id="pinMsg" class="warn"></div><hr>
 		<button type="button" onclick="B()">Back</button><button type="submit">Submit</button>
 	</div>
 	</form>
