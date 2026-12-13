@@ -1493,6 +1493,32 @@ void serializeJsonTarget(JsonTarget target, const RequestData& req, JsonVariant 
   }
 }
 
+// Settings sent with POST /json/cfg: checks the settings PIN and applies them. json is modified (parsed in place).
+// Returns an HTTP status: 200, 400 (invalid JSON), 401 (settings PIN required or wrong), 403 (OTA-protected settings
+// without the OTA password, nothing applied) or 503 (JSON buffer busy, json unchanged: try again).
+int receiveConfig(char* json, uint8_t lockModule)
+{
+  if (!requestJSONBufferLock(lockModule)) return 503;
+  DeserializationError error = deserializeJson(*pDoc, json);
+  JsonObject root = pDoc->as<JsonObject>();
+  if (error || root.isNull()) {
+    releaseJSONBufferLock();
+    return 400;
+  }
+  if (root.containsKey("pin")) checkSettingsPIN(root["pin"].as<const char*>());
+  if (!correctPIN && strlen(settingsPIN) > 0) {
+    releaseJSONBufferLock();
+    return 401;
+  }
+  lastEditTime = millis(); // authorized settings change: restart the PIN timeout
+  bool denied = false;
+  const bool save = deserializeConfig(root, false, &denied);
+  releaseJSONBufferLock();
+  if (denied) return 403;
+  if (save) configNeedsWrite = true; // save new settings to FS
+  return 200;
+}
+
 // GET /json for the web server (req.http() is set)
 void serveJson(RequestData& req)
 {
