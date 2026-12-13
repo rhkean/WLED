@@ -18,7 +18,8 @@
 #endif
 
 // Use this for every writable characteristic: writes and subscriptions always need a paired, encrypted link.
-#define BLE_PROP_WRITE  (NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC)
+// WRITE_NR = without response: several writes fit in one connection event, so long requests arrive much faster.
+#define BLE_PROP_WRITE  (NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC)
 
 // NimBLE host function without a public header: sets the ATT permissions of every
 // Client Characteristic Configuration descriptor (subscribe/unsubscribe) at GATT registration.
@@ -74,6 +75,7 @@ void BLEUsermod::loop() {
     if (linkActive) resetLink();  // phone gone: drop queued work and unsent messages
     return;
   }
+  askForFastest();
   processInbox();     // the phone's request
   queueSiPush();   // state changed, subscribed, or asked for
   sendChunks();       // a few notifications per loop
@@ -331,6 +333,18 @@ void BLEUsermod::onBleSubscribe(Channel ch, bool notify, uint16_t connHandle) {
   subscribed[ch] = notify;
   // No state push on subscribe: Chrome on ChromeOS lost notifications sent before its subscribe call
   // had finished (2026-12-05). The phone asks for the state after subscribing instead (GET /json/si).
+}
+
+// While the phone has work to do it asks for a fast connection, but Android apps can't ask for less than about 15 ms.
+// The board can: twice as many exchanges. The phone ends it by asking for its normal interval again.
+// Asks again after a while: the phone refuses if another change to the connection is in progress.
+void BLEUsermod::askForFastest() {
+  if (millis() - lastFastestAsk < FASTEST_RETRY_MS) return;
+  lastFastestAsk = millis();
+  NimBLEServer* server = static_cast<NimBLEServer*>(pServer);
+  const NimBLEConnInfo phone = server->getPeerInfo(0);  // only one can be connected
+  if (phone.getConnInterval() <= FASTEST_INTERVAL || phone.getConnInterval() > PHONE_FAST_INTERVAL) return;
+  server->updateConnParams(phone.getConnHandle(), FASTEST_INTERVAL, FASTEST_INTERVAL, phone.getConnLatency(), phone.getConnTimeout());
 }
 
 void BLEUsermod::resetLink() {

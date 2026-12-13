@@ -54,7 +54,7 @@ Settings available in WLED web UI under "BLE" section (future versions):
 | Name | UUID | Properties |
 |---|---|---|
 | SI | `47c08578-33a2-490b-b15c-2917f9874B04` | Notify |
-| Request | `47c08578-33a2-490b-b15c-2917f9874B05` | Write (encrypted) + Notify |
+| Request | `47c08578-33a2-490b-b15c-2917f9874B05` | Write, Write without response (both encrypted) + Notify |
 
 Neither is readable: answers can be larger than the 512 bytes a characteristic value can hold, so they always arrive as notifications.
 
@@ -64,7 +64,7 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 - Not writable: changes go to Request, as `POST /json/state` or `POST /json/si`.
 
 ### Request
-- **Write** one request: `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET / 1796845043-00-0000`. A `POST` has its body on the next line. Up to 512 bytes it is written as plain text in one write; longer ones (up to 16 KB; uploads up to the board's free memory) are split, see Message framing.
+- **Write** one request: `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET / 1796845043-00-0000`. A `POST` has its body on the next line. If it fits, it is written as plain text in one write; longer ones (up to 16 KB; uploads up to the board's free memory) are split, see Message framing.
 - **Notify** the answer as one message.
 
 | Path | Answer |
@@ -111,7 +111,9 @@ Content-Encoding: gzip
 ```
 A 304 answer has only the `ETag` line. The ETag is the same one HTTP sends for the page.
 
-**Long requests (phone → board)** use the same chunks, one per write (at most 512 bytes each), with the two status bytes set to 0. The board handles the request once all of it has arrived, and drops an unfinished one when the phone disconnects or starts another:
+**Speed:** write without response, so that several writes fit in one connection event. A write from a phone that isn't paired is then ignored without an error, so write once with response after connecting. When the phone switches to an interval of 15 ms or less, the board asks for 7.5 ms.
+
+**Long requests (phone → board)** use the same chunks, one per write (at most 512 bytes, or MTU − 3 without response; 495 fills two radio packets exactly and is the fastest), with the two status bytes set to 0. The board handles the request once all of it has arrived, and drops an unfinished one when the phone disconnects or starts another:
 ```
 first write:  [0x80][0 0][request length u32 LE][request ...]
 other writes: [0x00][request ...]

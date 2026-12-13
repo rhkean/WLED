@@ -18,7 +18,7 @@
 // line "\n", like HTTP headers (ETag, Content-Type, Content-Encoding); the content follows. The body length
 // includes them. File answers (web UI pages) carry them; JSON answers don't.
 //
-// A request longer than one write (512 bytes) is sent the same way, in several writes: the first one has the flags,
+// A request longer than one write is sent the same way, in several writes: the first one has the flags,
 // two unused bytes (0) in place of the status, and the full length. Shorter requests are written as plain text;
 // their first byte is a letter, never a flags byte (0x80, 0x00 or 0x40).
 namespace ble_proto {

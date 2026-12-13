@@ -131,6 +131,12 @@ class BLEUsermod : public Usermod {
     #endif
     static const uint32_t TX_STALL_TIMEOUT_MS = 5000;  // drop a message that can't be sent for this long
 
+    // Connection intervals, in units of 1.25 ms
+    static const uint16_t FASTEST_INTERVAL = 6;      // 7.5 ms, the shortest Bluetooth allows
+    static const uint16_t PHONE_FAST_INTERVAL = 12;  // 15 ms: the phone has switched to its fast connection
+    static const uint32_t FASTEST_RETRY_MS = 500;
+    uint32_t lastFastestAsk = 0;
+
     // SI pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
     unsigned long seenInterfaceUpdate = 0;
     bool siDirty = false;              // changed since the last push
@@ -163,6 +169,7 @@ class BLEUsermod : public Usermod {
     void sendLiveLeds(BleRequestData& req);
     void sendChunks();
     bool sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk);
+    void askForFastest();
     void resetLink();
     // AI: end
     void setPairingMode(bool enable);
