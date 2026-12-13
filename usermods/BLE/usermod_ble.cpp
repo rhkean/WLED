@@ -364,11 +364,34 @@ void BLEUsermod::processInbox() {
   else if (requestError && subscribed[CH_REQUEST]) startMessage(CH_REQUEST, requestError, std::vector<uint8_t>());
 }
 
+static String urlDecode(const std::string& text, bool plusIsSpace) {
+  String result;
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] == '%' && i + 2 < text.size() && isxdigit(text[i + 1]) && isxdigit(text[i + 2])) {
+      result += static_cast<char>(strtol(text.substr(i + 1, 2).c_str(), nullptr, 16));
+      i += 2;
+      continue;
+    }
+    result += plusIsSpace && text[i] == '+' ? ' ' : text[i];
+  }
+  return result;
+}
+
+// Content type of a file from its name (PROGMEM), nullptr if it isn't one of these
+static const char* contentType(const String& path) {
+  static const struct { const char* extension; const char* type; } types[] = {
+    { ".json", CONTENT_TYPE_JSON }, { ".htm", CONTENT_TYPE_HTML }, { ".css", CONTENT_TYPE_CSS }, { ".js", CONTENT_TYPE_JAVASCRIPT },
+    { ".gif", "image/gif" }, { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".ico", "image/x-icon" }, { ".svg", "image/svg+xml" },
+  };
+  for (const auto& entry : types) if (path.endsWith(entry.extension)) return entry.type;
+  return nullptr;
+}
+
 // RequestData for a request over BLE, so that it's answered from the same route table as HTTP
 class BLEUsermod::BleRequestData : public RequestData {
   public:
     BleRequestData(BLEUsermod& ble, const std::string& path, const std::string& query, const std::string& etag, char* body = nullptr, size_t bodyLen = 0)
-      : body(body), bodyLen(bodyLen), _ble(ble), _path(path.c_str()), _query('&' + query + '&'), _etag(etag) {}
+      : body(body), bodyLen(bodyLen), _ble(ble), _path(urlDecode(path, false)), _query('&' + query + '&'), _etag(etag) {}
     char* const body;  // a POST's content, nullptr if it has none
     const size_t bodyLen;
     const String& path() const override { return _path; }
@@ -381,21 +404,12 @@ class BLEUsermod::BleRequestData : public RequestData {
       size_t start = _query.find(key);
       if (start == std::string::npos) return String();
       start += key.size();
-      const size_t end = _query.find('&', start);
-      String value;
-      for (size_t i = start; i < end; i++) {  // URL-decode
-        const bool escaped = _query[i] == '%' && i + 2 < end && isxdigit(_query[i + 1]) && isxdigit(_query[i + 2]);
-        if (escaped) {
-          value += static_cast<char>(strtol(_query.substr(i + 1, 2).c_str(), nullptr, 16));
-          i += 2;
-          continue;
-        }
-        value += _query[i] == '+' ? ' ' : _query[i];
-      }
-      return value;
+      return urlDecode(_query.substr(start, _query.find('&', start) - start), true);
     }
-    void send(const StaticPage& page) override {  // TODO: use page.file if it was uploaded (files over BLE: Task 16)
-      _ble.sendStaticPage(page, _etag);
+    void send(const StaticPage& page) override {
+      String uploaded = page.file ? String(FPSTR(page.file)) : String();
+      if (uploaded.length() > 0 && findFile(uploaded)) sendFile(uploaded, false);  // instead of the compiled-in page
+      else _ble.sendStaticPage(page, _etag);
     }
     Print& beginText(int code, const char* type) override {
       _textCode = code;
@@ -409,12 +423,19 @@ class BLEUsermod::BleRequestData : public RequestData {
     }
     void sendFile(const String& path, bool download) override {
       strip.waitForBus();  // accessing FS can cause output glitches on single core MCUs
-      File file = WLED_FS.open(path, "r");
-      const size_t len = file ? file.size() : 0;
+      const bool compressed = !WLED_FS.exists(path);  // only there as .gz, see findFile()
+      File file = WLED_FS.open(compressed ? path + ".gz" : path, "r");
+      if (!file) {
+        _ble.startMessage(CH_REQUEST, ble_proto::STATUS_NOT_FOUND, std::vector<uint8_t>());
+        return;
+      }
       std::string meta;
-      if (file && download) meta = std::string("Content-Disposition: attachment; filename=\"") + path.substring(path.lastIndexOf('/') + 1).c_str() + "\"\n\n";
-      const bool hasMeta = !meta.empty();
-      _ble.startMessage(CH_REQUEST, file ? ble_proto::STATUS_OK : ble_proto::STATUS_NOT_FOUND, std::vector<uint8_t>(meta.begin(), meta.end()), hasMeta);
+      if (contentType(path)) meta += std::string("Content-Type: ") + contentType(path) + '\n';
+      if (compressed) meta += "Content-Encoding: gzip\n";
+      if (download) meta += std::string("Content-Disposition: attachment; filename=\"") + path.substring(path.lastIndexOf('/') + 1).c_str() + "\"\n";
+      meta += '\n';
+      const size_t len = file.size();
+      _ble.startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(meta.begin(), meta.end()), true);
       _ble.tx[CH_REQUEST].file = file;
       _ble.tx[CH_REQUEST].fileLen = len;
     }
@@ -520,14 +541,17 @@ void BLEUsermod::sendPresets(BleRequestData& req) {
   else startMessage(CH_REQUEST, ble_proto::STATUS_BUSY, std::vector<uint8_t>());
 }
 
-// GET /skin.css: as HTTP without an uploaded skin, 200 and empty CSS, because the page's start-up fails on a 404
-// (loadSkinCSS() in index.js rejects on error). An uploaded skin isn't read yet (files over BLE: Task 16).
+// GET /skin.css: the uploaded one, or 200 and empty CSS as over HTTP, because the page's start-up fails on a 404
+// (loadSkinCSS() in index.js rejects on error).
 // TODO: rather make loadSkinCSS() accept a missing skin, and answer 404 here (upstream web UI change).
 void BLEUsermod::sendSkin(BleRequestData& req) {
-  std::string meta = "Content-Type: ";
-  meta += CONTENT_TYPE_CSS;  // PROGMEM, but flash is memory-mapped on ESP32
-  meta += "\n\n";
-  startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(meta.begin(), meta.end()), true);
+  String uploaded = req.path();
+  if (findFile(uploaded)) {
+    req.sendFile(uploaded, false);
+    return;
+  }
+  req.beginText(ble_proto::STATUS_OK, CONTENT_TYPE_CSS);
+  req.endText();
 }
 
 // GET /live: the current LED colors for "Peek", in the same format as over WebSocket. The phone asks for each picture,
@@ -593,6 +617,11 @@ void BLEUsermod::handleRequest(std::string& request) {
   }
   const bool isGet = method == "GET";
   if (isGet && handleRoute(req)) return;  // the routes shared with HTTP: web UI pages
+  String file = req.path();
+  if (isGet && findFile(file)) {  // as HTTP does for an unknown path
+    req.sendFile(file, false);
+    return;
+  }
   startMessage(CH_REQUEST, isGet ? ble_proto::STATUS_NOT_FOUND : ble_proto::STATUS_METHOD_NOT_ALLOWED, std::vector<uint8_t>());
 }
 

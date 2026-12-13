@@ -81,9 +81,10 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 | `/live` | The current LED colors for Peek, binary, in the format of the WebSocket's `{"lv":true}`: `L`, version (1; 2 = matrix, then width and height), then R, G, B per LED. One picture per request |
 | `/edit` | The file editor and its functions (`?func=list`, `edit`, `download`, `delete`), as over HTTP: 401 while the settings are locked, 403 for the file with the passwords. `download` adds a `Content-Disposition` header line with the file's name |
 | `POST /upload?name=<file name>` | Stores the body as a file, as an upload over HTTP does (without its multipart format). 401 while the settings are locked, 413 if it doesn't fit in the board's free memory, 507 if its storage is full |
-| `/skin.css` | Empty CSS, as HTTP sends when no skin is uploaded (an uploaded skin isn't read over BLE yet) |
-| `/` | The web UI page (gzip), or the welcome page on a new device as over HTTP (`/?sliders` skips it), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. Unlike HTTP, an `/index.htm` uploaded to the board isn't used |
-| `/common.js`, `/iro.js`, `/style.css`, `/cpal.htm` and the other compiled-in web UI files | As over HTTP, with header lines and ETag as for `/`. A version uploaded to the board isn't used yet |
+| `/skin.css` | The uploaded skin, or empty CSS as over HTTP |
+| Any other file in the board's storage, e.g. `/cfg.json` | The file, as over HTTP (never the one with the passwords) |
+| `/` | The web UI page (gzip), or the welcome page on a new device as over HTTP (`/?sliders` skips it), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. An uploaded `/index.htm` is sent instead, without ETag |
+| `/common.js`, `/iro.js`, `/style.css`, `/cpal.htm` and the other compiled-in web UI files | As over HTTP, with header lines and ETag as for `/`. An uploaded version is sent instead, without ETag |
 | `/settings`, `/settings/<page>` | The settings pages, as over HTTP: the PIN page with status 401 and no ETag while the settings are locked. They load their values from `/json/cfg` and save them there |
 | `POST /json/state`, `POST /json/si` | A state patch, as over HTTP: with `"v":true` the answer is the new state (and info), otherwise `{"success":true}`. |
 | `POST /json/cfg` | Same as HTTP `POST /json/cfg`: applies and saves settings, or enters the settings PIN (`{"pin":"1234","sv":false}`). `{"success":true}`, 401 (settings PIN required, wrong, or sent less than 3 seconds after the last attempt) or 403 (OTA password required) |
