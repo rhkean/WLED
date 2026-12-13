@@ -480,6 +480,14 @@ void BLEUsermod::sendSkin(BleRequestData& req) {
   startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(meta.begin(), meta.end()), true);
 }
 
+// GET /live: the current LED colors for "Peek", in the same format as over WebSocket. The phone asks for each picture,
+// so a slow connection gets fewer of them.
+void BLEUsermod::sendLiveLeds(BleRequestData& req) {
+  std::vector<uint8_t> answer(buildLiveLeds(nullptr, 0));
+  buildLiveLeds(answer.data(), answer.size());
+  startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(answer));
+}
+
 // Takes the text up to the next separator (or all of it) off the start of text
 static std::string takeUntil(std::string& text, char separator) {
   const size_t end = text.find(separator);
@@ -504,6 +512,7 @@ void BLEUsermod::handleRequest(std::string& request) {
     { "GET",  "/json",         &BLEUsermod::sendJson },
     { "GET",  "/presets.json", &BLEUsermod::sendPresets },
     { "GET",  "/skin.css",     &BLEUsermod::sendSkin },
+    { "GET",  "/live",         &BLEUsermod::sendLiveLeds },
   };
 
   if (!subscribed[CH_REQUEST]) {

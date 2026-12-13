@@ -157,6 +157,7 @@ class BLEUsermod : public Usermod {
     void sendJson(BleRequestData& req);
     void sendPresets(BleRequestData& req);
     void sendSkin(BleRequestData& req);
+    void sendLiveLeds(BleRequestData& req);
     void sendChunks();
     bool sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk);
     void resetLink();
