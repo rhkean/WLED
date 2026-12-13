@@ -38,8 +38,8 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 2. Android: request MTU 517 (iOS negotiates by itself).
 3. Subscribe to **SI** and **Request** (subscribing needs an encrypted link).
 4. Write `GET /json/info` to Request. `info.mac` is the device's Wi-Fi MAC (not its BLE address).
-5. Write `{"v":true}` to SI: the current state and info come back, and new ones after every change.
-6. Write state patches (`{"on":true}`, `{"bri":128}`) to SI.
+5. Write `GET /json/si` to Request for the current state and info. New ones arrive on SI after every change.
+6. Change the state with `POST /json/si` on Request, with the patch (`{"on":true}`, `{"bri":128}`) on the next line.
 
 ## Configuration
 
@@ -53,20 +53,15 @@ Settings available in WLED web UI under "BLE" section (future versions):
 
 | Name | UUID | Properties |
 |---|---|---|
-| SI | `47c08578-33a2-490b-b15c-2917f9874B04` | Write (encrypted) + Notify |
+| SI | `47c08578-33a2-490b-b15c-2917f9874B04` | Notify |
 | Request | `47c08578-33a2-490b-b15c-2917f9874B05` | Write (encrypted) + Notify |
 
 Neither is readable: answers can be larger than the 512 bytes a characteristic value can hold, so they always arrive as notifications.
 
 ### SI (state + info)
 Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `GET /json/si`.
-- **Write** one JSON object (max 512 bytes):
-  - a patch, applied like `POST /json/state`: `{"on":false}`, `{"bri":128}`, `{"ps":3}`, `{"seg":[{"fx":9}]}`, …
-  - `{"v":true}` alone: send the current state and info now. A patch that includes `"v":true` also gets them at once.
-- **Notify** the current state and info:
-  - after `"v"` (write `{"v":true}` right after subscribing; there is no push on subscribe);
-  - whenever WLED updates its `/ws` clients (any change from any source, at most once a second).
-- Errors: status 400 (invalid JSON) or 503 (busy; send again).
+- **Notify** the current state and info whenever WLED updates its `/ws` clients (any change from any source, at most once a second). There is no push on subscribe: ask for the state with `GET /json/si` on Request.
+- Not writable: changes go to Request, as `POST /json/state` or `POST /json/si`.
 
 ### Request
 - **Write** one request: `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET / 1796845043-00-0000`. A `POST` has its body on the next line. Up to 512 bytes it is written as plain text in one write; longer ones (up to 16 KB) are split, see Message framing.
@@ -82,13 +77,15 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 | `/json/palx?page=<n>` | Same as HTTP `GET /json/palx?page=<n>` (palette colors, one page at a time) |
 | `/json/palettes` | Same as HTTP `GET /json/palettes` (palette names) |
 | `/json/cfg`, `/json/net`, `/json/pins` and the other `/json` paths | Same as over HTTP, except `/json/live` (501) |
+| `/presets.json` | The presets file, with a `Content-Type` header line (404 if there is none) |
 | `/skin.css` | Empty CSS, as HTTP sends when no skin is uploaded (an uploaded skin isn't read over BLE yet) |
 | `/` | The web UI page (gzip), or the welcome page on a new device as over HTTP (`/?sliders` skips it), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. Unlike HTTP, an `/index.htm` uploaded to the board isn't used |
 | `/common.js`, `/iro.js`, `/style.css`, `/cpal.htm` and the other compiled-in web UI files | As over HTTP, with header lines and ETag as for `/`. A version uploaded to the board isn't used yet |
 | `/settings`, `/settings/<page>` | The settings pages, as over HTTP: the PIN page with status 401 and no ETag while the settings are locked. They load their values from `/json/cfg` and save them there |
+| `POST /json/state`, `POST /json/si` | A state patch, as over HTTP: with `"v":true` the answer is the new state (and info), otherwise `{"success":true}`. |
 | `POST /json/cfg` | Same as HTTP `POST /json/cfg`: applies and saves settings, or enters the settings PIN (`{"pin":"1234","sv":false}`). `{"success":true}`, 401 (settings PIN required, wrong, or sent less than 3 seconds after the last attempt) or 403 (OTA password required) |
 
-Errors: 404 (unknown path), 501 (unknown `/json` path), 405 (method other than `GET`, except `POST /json/cfg`), 400 (malformed request or JSON), 413 (longer than 16 KB), 503 (busy or too little memory). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
+Errors: 404 (unknown path), 501 (unknown `/json` path), 405 (method other than `GET`, except for the `POST` paths above), 400 (malformed request or JSON), 413 (longer than 16 KB), 503 (busy or too little memory). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
 
 ### Message framing
 Every answer or push is one message, sent as one or more notifications (chunks). A notification is at most 244 bytes, or MTU − 3 if the MTU is smaller (longer ones are truncated, and some phones and computers lose large ones), so the board splits it:

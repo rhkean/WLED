@@ -3,7 +3,6 @@
 #define USERMOD_BLE_H
 
 #include "wled.h"
-#include <deque>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -14,8 +13,8 @@
  *  - Encrypted bonded/paired devices only
  *  - Pairing mode enabled via button0 double-click (30 sec timeout)
  *  - Two characteristics carry the same JSON as the HTTP API:
- *      SI      (…4B04): write a state patch like POST /json/si; notifies state + info on every change, like /ws
- *      Request (…4B05): write "GET <path>"; the answer comes back as notifications (/json/info, /json/state, /json/si)
+ *      SI      (…4B04): notifies state + info on every change, like /ws
+ *      Request (…4B05): write "GET <path>" or "POST <path>" + body; the answer comes back as notifications
  *  - Answers longer than one notification are split into chunks (ble_characteristics.h)
  *
  * Service UUID (128-bit):
@@ -90,15 +89,12 @@ class BLEUsermod : public Usermod {
 
     // Filled from the NimBLE host task (onBleWrite/onBleSubscribe), emptied by loop()
     std::mutex inboxMutex;
-    std::deque<std::string> siInbox;     // SI writes (state patches), oldest first
     std::string requestInbox;               // newest request not yet handled
     bool requestWaiting = false;
     std::string requestPartial;             // request arriving in several writes
     size_t requestPartialLen = 0;           // its full length; 0 = none arriving
     uint16_t requestErrorStatus = 0;        // refused before it was complete (0 = none)
     static const size_t MAX_REQUEST_LEN = 16384;  // as over HTTP (AsyncCallbackJsonWebHandler)
-    bool siInboxOverflow = false;
-    static const uint8_t SI_INBOX_MAX = 8;
 
     volatile bool subscribed[CH_COUNT] = {};
     volatile uint16_t peerHandle = 0;
@@ -136,8 +132,6 @@ class BLEUsermod : public Usermod {
     // SI pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
     unsigned long seenInterfaceUpdate = 0;
     bool siDirty = false;              // changed since the last push
-    bool siRequested = false;          // send now: after {"v":true}
-    uint16_t siErrorStatus = 0;        // error to report on SI before the next push (0 = none)
     // AI: end
 
     // String constants for config
@@ -149,7 +143,6 @@ class BLEUsermod : public Usermod {
     void deinitBLE();
     // AI: below section - SI + Request characteristics (Task 15)
     void processInbox();
-    void handleSiWrite(const std::string& patch);
     void receiveRequest(const uint8_t* data, size_t len);
     void handleRequest(std::string& request);
     void queueSiPush();
@@ -158,6 +151,12 @@ class BLEUsermod : public Usermod {
     void startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body, bool meta = false, const uint8_t* ext = nullptr, size_t extLen = 0);
     class BleRequestData;
     void sendStaticPage(const StaticPage& page, const std::string& knownEtag);  // Task 16
+    // Request handlers, see the table in handleRequest()
+    void receiveSettings(BleRequestData& req);
+    void receiveState(BleRequestData& req);
+    void sendJson(BleRequestData& req);
+    void sendPresets(BleRequestData& req);
+    void sendSkin(BleRequestData& req);
     void sendChunks();
     bool sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk);
     void resetLink();
@@ -194,7 +193,7 @@ class BLEUsermod : public Usermod {
     void onButton0DoubleClick();
 
     // Called from the NimBLE host task (ble_callbacks.h); they only queue work for loop()
-    void onBleWrite(Channel ch, const uint8_t* data, size_t len, uint16_t connHandle);
+    void onBleWrite(const uint8_t* data, size_t len, uint16_t connHandle);
     void onBleSubscribe(Channel ch, bool notify, uint16_t connHandle);
 
   private:

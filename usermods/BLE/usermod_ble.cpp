@@ -74,7 +74,7 @@ void BLEUsermod::loop() {
     if (linkActive) resetLink();  // phone gone: drop queued work and unsent messages
     return;
   }
-  processInbox();     // phone's writes: SI patches and Request lines
+  processInbox();     // the phone's request
   queueSiPush();   // state changed, subscribed, or asked for
   sendChunks();       // a few notifications per loop
   // AI: end
@@ -210,7 +210,7 @@ void BLEUsermod::initBLE() {
   // AI: below section - SI + Request characteristics (Task 15)
   // No READ property: answers can be longer than the 512 bytes a characteristic value can hold,
   // so both are "write, then receive notifications" (framing in ble_characteristics.h).
-  NimBLECharacteristic* pSi = pSvc->createCharacteristic(NimBLEUUID(BLE_CHAR_SI_UUID_STR), BLE_PROP_WRITE | NIMBLE_PROPERTY::NOTIFY);
+  NimBLECharacteristic* pSi = pSvc->createCharacteristic(NimBLEUUID(BLE_CHAR_SI_UUID_STR), NIMBLE_PROPERTY::NOTIFY);
   pSi->setCallbacks(new BLEUsermodCharCallbacks(this, CH_SI));
   pChar[CH_SI] = pSi;
 
@@ -269,16 +269,11 @@ void BLEUsermod::deinitBLE() {
 
 // AI: below section - SI + Request characteristics (Task 15)
 // NimBLE host task: queue the write for loop(); WLED's state and JSON buffer aren't thread-safe
-void BLEUsermod::onBleWrite(Channel ch, const uint8_t* data, size_t len, uint16_t connHandle) {
+void BLEUsermod::onBleWrite(const uint8_t* data, size_t len, uint16_t connHandle) {
   std::lock_guard<std::mutex> lock(inboxMutex);
   peerHandle = connHandle;
   linkActive = true;
-  if (ch == CH_SI) {
-    if (siInbox.size() >= SI_INBOX_MAX) { siInboxOverflow = true; return; }  // reported as 503
-    siInbox.emplace_back(reinterpret_cast<const char*>(data), len);
-  } else {
-    receiveRequest(data, len);
-  }
+  receiveRequest(data, len);
 }
 
 // NimBLE host task, inboxMutex held: a write to Request, either a whole request (plain text) or a part of a longer one
@@ -330,71 +325,46 @@ void BLEUsermod::onBleSubscribe(Channel ch, bool notify, uint16_t connHandle) {
   linkActive = true;
   subscribed[ch] = notify;
   // No state push on subscribe: Chrome on ChromeOS lost notifications sent before its subscribe call
-  // had finished (2026-12-05). The phone writes {"v":true} after subscribing instead.
+  // had finished (2026-12-05). The phone asks for the state after subscribing instead (GET /json/si).
 }
 
 void BLEUsermod::resetLink() {
   {
     std::lock_guard<std::mutex> lock(inboxMutex);
-    siInbox.clear();
     requestInbox.clear();
     requestWaiting = false;
     requestPartial = std::string();
     requestPartialLen = 0;
     requestErrorStatus = 0;
-    siInboxOverflow = false;
   }
   for (uint8_t ch = 0; ch < CH_COUNT; ch++) {
     subscribed[ch] = false;
     tx[ch] = TxMessage();  // also frees the body
   }
   siDirty = false;
-  siRequested = false;
-  siErrorStatus = 0;
   linkActive = false;
 }
 
 void BLEUsermod::processInbox() {
-  std::deque<std::string> patches;
   std::string request;
   bool haveRequest = false;
-  bool overflow = false;
   uint16_t requestError = 0;
   {
     std::lock_guard<std::mutex> lock(inboxMutex);
-    patches.swap(siInbox);
     if (requestWaiting) { request.swap(requestInbox); requestWaiting = false; haveRequest = true; }
     requestError = requestErrorStatus;
     requestErrorStatus = 0;
-    overflow = siInboxOverflow;
-    siInboxOverflow = false;
   }
-  for (const std::string& patch : patches) handleSiWrite(patch);
-  if (overflow) siErrorStatus = ble_proto::STATUS_BUSY;
   if (haveRequest) handleRequest(request);
   else if (requestError && subscribed[CH_REQUEST]) startMessage(CH_REQUEST, requestError, std::vector<uint8_t>());
-}
-
-// Same handling as a /ws message (wled00/ws.cpp): {"v":true} alone asks for the state, anything else is applied
-void BLEUsermod::handleSiWrite(const std::string& patch) {
-  if (!requestJSONBufferLock(USERMOD_ID_BLE)) { siErrorStatus = ble_proto::STATUS_BUSY; return; }
-  DeserializationError error = deserializeJson(*pDoc, patch.data(), patch.size());
-  JsonObject root = pDoc->as<JsonObject>();
-  if (error || root.isNull()) {
-    releaseJSONBufferLock();
-    siErrorStatus = ble_proto::STATUS_BAD_REQUEST;
-    return;
-  }
-  bool verbose = (root["v"] && root.size() == 1) ? true : deserializeState(root);
-  releaseJSONBufferLock();
-  if (verbose) siRequested = true;  // a change without "v" is pushed like any other change
 }
 
 // RequestData for a request over BLE, so that it's answered from the same route table as HTTP
 class BLEUsermod::BleRequestData : public RequestData {
   public:
-    BleRequestData(BLEUsermod& ble, const std::string& path, const std::string& query, const std::string& etag)
-      : _ble(ble), _path(path.c_str()), _query('&' + query + '&'), _etag(etag) {}
+    BleRequestData(BLEUsermod& ble, const std::string& path, const std::string& query, const std::string& etag, char* body = nullptr)
+      : body(body), _ble(ble), _path(path.c_str()), _query('&' + query + '&'), _etag(etag) {}
+    char* const body;  // a POST's content, nullptr if it has none
     const String& path() const override { return _path; }
     bool hasArg(const __FlashStringHelper* name) const override {
       std::string arg = std::string("&") + reinterpret_cast<const char*>(name);  // flash is memory-mapped on ESP32
@@ -429,68 +399,140 @@ class BLEUsermod::BleRequestData : public RequestData {
     uint16_t _textCode = 0;
 };
 
+static const char success[] = "{\"success\":true}";  // answer to a POST that asks for nothing back, as over HTTP
+
+// POST /json/state, /json/si: a state patch. With "v":true the answer is the same as for GET, as over HTTP
+void BLEUsermod::receiveState(BleRequestData& req) {
+  bool valid = false;
+  bool verbose = false;
+  if (req.body) {
+    if (!requestJSONBufferLock(USERMOD_ID_BLE)) {
+      startMessage(CH_REQUEST, ble_proto::STATUS_BUSY, std::vector<uint8_t>());
+      return;
+    }
+    DeserializationError error = deserializeJson(*pDoc, req.body);  // parsed in place
+    JsonObject root = pDoc->as<JsonObject>();
+    valid = !error && !root.isNull();
+    if (valid) verbose = deserializeState(root);
+    releaseJSONBufferLock();
+  }
+  uint16_t status = valid ? ble_proto::STATUS_OK : ble_proto::STATUS_BAD_REQUEST;
+  std::vector<uint8_t> answer;
+  if (verbose) status = buildJson(getJsonTarget(req.path()), req, answer);
+  if (valid && !verbose) answer.assign(success, success + strlen(success));
+  startMessage(CH_REQUEST, status, std::move(answer));
+}
+
+// POST /json/cfg: the same rules as over HTTP, incl. the settings PIN
+void BLEUsermod::receiveSettings(BleRequestData& req) {
+  const uint16_t status = req.body ? receiveConfig(req.body, USERMOD_ID_BLE) : ble_proto::STATUS_BAD_REQUEST;
+  std::vector<uint8_t> answer;
+  if (status == ble_proto::STATUS_OK) answer.assign(success, success + strlen(success));
+  startMessage(CH_REQUEST, status, std::move(answer));
+}
+
+// GET /json...: the same answers as over HTTP, see serveJson() (wled00/json.cpp)
+void BLEUsermod::sendJson(BleRequestData& req) {
+  const JsonTarget target = getJsonTarget(req.path());
+  std::vector<uint8_t> answer;
+  if (target == JsonTarget::PaletteNames) {  // constant JSON in flash, as HTTP sends it: no copy in RAM
+    startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(answer), false,
+                 reinterpret_cast<const uint8_t*>(JSON_palette_names), strlen_P(JSON_palette_names));
+    return;
+  }
+  const uint16_t status = buildJson(target, req, answer);
+  startMessage(CH_REQUEST, status, std::move(answer));
+}
+
+// GET /presets.json. The file is read all at once, not while sending: WLED changes it in place, but not during this
+// call (both run in the main loop).
+void BLEUsermod::sendPresets(BleRequestData& req) {
+  strip.waitForBus();  // accessing FS can cause output glitches on single core MCUs
+  const String name = FPSTR(getPresetsFileName());
+  File file;
+  if (WLED_FS.exists(name)) file = WLED_FS.open(name, "r");
+  if (!file) {
+    startMessage(CH_REQUEST, ble_proto::STATUS_NOT_FOUND, std::vector<uint8_t>());
+    return;
+  }
+  static const char meta[] = "Content-Type: application/json\n\n";
+  const size_t metaLen = strlen(meta);
+  const size_t size = file.size();
+  std::vector<uint8_t> answer;
+  bool complete = false;
+  if (getContiguousFreeHeap() >= metaLen + size + MIN_HEAP_SIZE) {
+    answer.resize(metaLen + size);
+    memcpy(answer.data(), meta, metaLen);
+    complete = file.read(answer.data() + metaLen, size) == size;
+  }
+  file.close();
+  if (complete) startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(answer), true);
+  else startMessage(CH_REQUEST, ble_proto::STATUS_BUSY, std::vector<uint8_t>());
+}
+
+// GET /skin.css: as HTTP without an uploaded skin, 200 and empty CSS, because the page's start-up fails on a 404
+// (loadSkinCSS() in index.js rejects on error). An uploaded skin isn't read yet (files over BLE: Task 16).
+// TODO: rather make loadSkinCSS() accept a missing skin, and answer 404 here (upstream web UI change).
+void BLEUsermod::sendSkin(BleRequestData& req) {
+  std::string meta = "Content-Type: ";
+  meta += CONTENT_TYPE_CSS;  // PROGMEM, but flash is memory-mapped on ESP32
+  meta += "\n\n";
+  startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(meta.begin(), meta.end()), true);
+}
+
+// Takes the text up to the next separator (or all of it) off the start of text
+static std::string takeUntil(std::string& text, char separator) {
+  const size_t end = text.find(separator);
+  std::string part = text.substr(0, end);
+  text.erase(0, end == std::string::npos ? end : end + 1);
+  return part;
+}
+
 // Request line: "<METHOD> <path>[ <etag>]" (etag: of the copy the phone has, only used for web UI pages).
 // A POST's body follows on the next line; it is parsed in place.
 void BLEUsermod::handleRequest(std::string& request) {
+  // Requests answered by the usermod itself. A path also matches everything below it, as in the web server
+  struct Route {
+    const char* method;
+    const char* path;
+    void (BLEUsermod::*handler)(BleRequestData& req);
+  };
+  static const Route routes[] = {
+    { "POST", "/json/cfg",     &BLEUsermod::receiveSettings },
+    { "POST", "/json/state",   &BLEUsermod::receiveState },
+    { "POST", "/json/si",      &BLEUsermod::receiveState },
+    { "GET",  "/json",         &BLEUsermod::sendJson },
+    { "GET",  "/presets.json", &BLEUsermod::sendPresets },
+    { "GET",  "/skin.css",     &BLEUsermod::sendSkin },
+  };
+
   if (!subscribed[CH_REQUEST]) {
     DEBUG_PRINTLN(F("BLE: request ignored - phone isn't subscribed to Request"));
     return;
   }
-  std::vector<uint8_t> body;
-  uint16_t status = ble_proto::STATUS_BAD_REQUEST;
-  size_t sp = request.find(' ');
-  if (sp != std::string::npos && sp > 0) {
-    size_t pathEnd = request.find_first_of(" \r\n", sp + 1);
-    std::string method = request.substr(0, sp);
-    std::string path = request.substr(sp + 1, pathEnd == std::string::npos ? std::string::npos : pathEnd - sp - 1);
-    std::string etag;  // optional third field: the ETag of the copy the phone has
-    if (pathEnd != std::string::npos && request[pathEnd] == ' ') {
-      size_t etagEnd = request.find_first_of(" \r\n", pathEnd + 1);
-      etag = request.substr(pathEnd + 1, etagEnd == std::string::npos ? std::string::npos : etagEnd - pathEnd - 1);
-    }
-    std::string query;
-    size_t q = path.find('?');
-    if (q != std::string::npos) {
-      query = path.substr(q + 1);
-      path.resize(q);
-    }
-    if (path.empty() || path[0] != '/') {
-      status = ble_proto::STATUS_BAD_REQUEST;
-    } else if (method == "POST" && path == "/json/cfg") {
-      size_t lineEnd = request.find('\n');
-      if (lineEnd != std::string::npos) status = receiveConfig(&request[lineEnd + 1], USERMOD_ID_BLE);  // as over HTTP
-      if (status == ble_proto::STATUS_OK) {
-        static const char success[] = "{\"success\":true}";
-        body.assign(success, success + strlen(success));
-      }
-    } else if (method != "GET") {
-      status = ble_proto::STATUS_METHOD_NOT_ALLOWED;
-    } else if (path == "/skin.css") {
-      // As HTTP without an uploaded skin: 200 and empty CSS, because the page's start-up fails on a 404
-      // (loadSkinCSS() in index.js rejects on error). An uploaded skin isn't read yet (files over BLE: Task 16).
-      // TODO: rather make loadSkinCSS() accept a missing skin, and answer 404 here (upstream web UI change).
-      std::string meta = "Content-Type: ";
-      meta += CONTENT_TYPE_CSS;  // PROGMEM, but flash is memory-mapped on ESP32
-      meta += "\n\n";
-      startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(meta.begin(), meta.end()), true);
-      return;
-    } else {
-      BleRequestData req(*this, path, query, etag);
-      if (path == "/json" || path.compare(0, 6, "/json/") == 0) {  // same answers as over HTTP: serveJson(), wled00/json.cpp
-        const JsonTarget target = getJsonTarget(req.path());
-        if (target == JsonTarget::PaletteNames) {  // constant JSON in flash, as HTTP sends it: no copy in RAM
-          startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(), false,
-                       reinterpret_cast<const uint8_t*>(JSON_palette_names), strlen_P(JSON_palette_names));
-          return;
-        }
-        status = buildJson(target, req, body);
-      } else {  // the routes shared with HTTP: web UI pages
-        if (handleRoute(req)) return;
-        status = ble_proto::STATUS_NOT_FOUND;
-      }
-    }
+  const size_t lineEnd = request.find('\n');
+  char* body = lineEnd == std::string::npos ? nullptr : &request[lineEnd + 1];
+  std::string line = request.substr(0, request.find_first_of("\r\n"));
+  const std::string method = takeUntil(line, ' ');
+  std::string query = takeUntil(line, ' ');
+  const std::string path = takeUntil(query, '?');
+  const std::string etag = takeUntil(line, ' ');
+  if (method.empty() || path.empty() || path[0] != '/') {
+    startMessage(CH_REQUEST, ble_proto::STATUS_BAD_REQUEST, std::vector<uint8_t>());
+    return;
   }
-  startMessage(CH_REQUEST, status, std::move(body));  // replaces an answer still being sent
+
+  BleRequestData req(*this, path, query, etag, body);
+  for (const Route& route : routes) {
+    const size_t len = strlen(route.path);
+    if (method != route.method || path.compare(0, len, route.path) != 0) continue;
+    if (path.size() > len && path[len] != '/') continue;
+    (this->*route.handler)(req);
+    return;
+  }
+  const bool isGet = method == "GET";
+  if (isGet && handleRoute(req)) return;  // the routes shared with HTTP: web UI pages
+  startMessage(CH_REQUEST, isGet ? ble_proto::STATUS_NOT_FOUND : ble_proto::STATUS_METHOD_NOT_ALLOWED, std::vector<uint8_t>());
 }
 
 // Compiled-in page: header lines, then the bytes straight from flash (no copy in RAM). 304 with only the ETag line
@@ -553,24 +595,16 @@ void BLEUsermod::queueSiPush() {
   }
   if (!subscribed[CH_SI]) {
     siDirty = false;
-    siRequested = false;
-    siErrorStatus = 0;
     return;
   }
-  if (tx[CH_SI].active) return;  // never cut an SI message short; the next one follows it
+  if (!siDirty || tx[CH_SI].active) return;  // never cut an SI message short; the next one follows it
 
-  if (siErrorStatus) {
-    startMessage(CH_SI, siErrorStatus, std::vector<uint8_t>());
-    siErrorStatus = 0;
-  } else if (siRequested || siDirty) {
-    std::vector<uint8_t> body;
-    static const std::string none;
-    BleRequestData req(*this, "/json/si", none, none);
-    if (buildJson(JsonTarget::StateInfo, req, body) != ble_proto::STATUS_OK) return;  // {"state","info"} as /ws sends; JSON buffer busy: try again next loop
-    startMessage(CH_SI, ble_proto::STATUS_OK, std::move(body));
-    siRequested = false;
-    siDirty = false;
-  }
+  std::vector<uint8_t> body;
+  static const std::string none;
+  BleRequestData req(*this, "/json/si", none, none);
+  if (buildJson(JsonTarget::StateInfo, req, body) != ble_proto::STATUS_OK) return;  // {"state","info"} as /ws sends; JSON buffer busy: try again next loop
+  startMessage(CH_SI, ble_proto::STATUS_OK, std::move(body));
+  siDirty = false;
 }
 
 void BLEUsermod::startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body, bool meta, const uint8_t* ext, size_t extLen) {

@@ -109,7 +109,7 @@ class BLEUsermodCharCallbacks : public NimBLECharacteristicCallbacks {
 
     void onWrite(NimBLECharacteristic* pChr, NimBLEConnInfo& connInfo) override {
       NimBLEAttValue value = pChr->getValue();
-      um->onBleWrite(ch, value.data(), value.size(), connInfo.getConnHandle());
+      um->onBleWrite(value.data(), value.size(), connInfo.getConnHandle());  // only Request is writable
     }
 
     // Also called when a bonded phone reconnects and NimBLE restores its subscriptions (no state push either way)
