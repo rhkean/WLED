@@ -476,10 +476,17 @@ static const uint8_t *getPresetCache(size_t &size) {
 }
 #endif
 
-bool handleFileRead(AsyncWebServerRequest* request, String path){
-  DEBUGFS_PRINT(F("WS FileRead: ")); DEBUGFS_PRINTLN(path);
+// Is there a file in the board's storage for a requested path? Not for names with "sec": wsec.json holds the passwords.
+// A folder's file is its index.htm (added to path). The file can also be there compressed only, as path + ".gz"
+bool findFile(String& path) {
   if(path.endsWith("/")) path += "index.htm";
   if(path.indexOf(F("sec")) > -1) return false;
+  strip.waitForBus(); // accessing FS can cause output glitches on single core MCUs
+  return WLED_FS.exists(path) || WLED_FS.exists(path + ".gz");
+}
+
+bool handleFileRead(AsyncWebServerRequest* request, String path){
+  DEBUGFS_PRINT(F("WS FileRead: ")); DEBUGFS_PRINTLN(path);
   #ifdef BOARD_HAS_PSRAM
   if (path.endsWith(FPSTR(getPresetsFileName()))) {
     size_t psize;
@@ -492,13 +499,9 @@ bool handleFileRead(AsyncWebServerRequest* request, String path){
   }
   #endif
 
-  strip.waitForBus(); // accessing FS can cause output glitches on single core MCUs
-
-  if(WLED_FS.exists(path) || WLED_FS.exists(path + ".gz")) {
-    request->send(request->beginResponse(WLED_FS, path, {}, request->hasArg(F("download")), {}));
-    return true;
-  }
-  return false;
+  if (!findFile(path)) return false;
+  request->send(request->beginResponse(WLED_FS, path, {}, request->hasArg(F("download")), {}));
+  return true;
 }
 
 // copy a file, delete destination file if incomplete to prevent corrupted files
