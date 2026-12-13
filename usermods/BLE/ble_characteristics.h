@@ -41,8 +41,9 @@ namespace ble_proto {
   constexpr uint16_t STATUS_UNAUTHORIZED       = 401;  // settings PIN missing, wrong, or sent too soon after the last attempt
   constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
   constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // method the path doesn't take
-  constexpr uint16_t STATUS_PAYLOAD_TOO_LARGE  = 413;  // request longer than MAX_REQUEST_LEN
+  constexpr uint16_t STATUS_PAYLOAD_TOO_LARGE  = 413;  // request longer than MAX_REQUEST_LEN, or upload that doesn't fit in memory
   constexpr uint16_t STATUS_NOT_IMPLEMENTED    = 501;  // unknown /json path
+  constexpr uint16_t STATUS_INSUFFICIENT_STORAGE = 507;  // upload that doesn't fit in the board's storage
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too little memory; retry
 }
 // AI: end

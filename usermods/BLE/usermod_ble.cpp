@@ -289,8 +289,13 @@ void BLEUsermod::receiveRequest(const uint8_t* data, size_t len) {
     if (len < FLAGS_LEN + HEADER_LEN) { requestErrorStatus = STATUS_BAD_REQUEST; return; }
     const size_t total = data[3] | data[4] << 8 | data[5] << 16 | static_cast<size_t>(data[6]) << 24;
     if (total == 0) { requestErrorStatus = STATUS_BAD_REQUEST; return; }
-    if (total > MAX_REQUEST_LEN) { requestErrorStatus = STATUS_PAYLOAD_TOO_LARGE; return; }
-    if (getContiguousFreeHeap() < total + MIN_HEAP_SIZE) { requestErrorStatus = STATUS_BUSY; return; }
+    static const char upload[] = "POST /upload";  // limited by the free memory only
+    const bool isUpload = len >= FLAGS_LEN + HEADER_LEN + strlen(upload) && memcmp(part + FLAGS_LEN + HEADER_LEN, upload, strlen(upload)) == 0;
+    if (total > MAX_REQUEST_LEN && !isUpload) { requestErrorStatus = STATUS_PAYLOAD_TOO_LARGE; return; }
+    if (total > getContiguousFreeHeap() || getContiguousFreeHeap() - total < MIN_HEAP_SIZE) {
+      requestErrorStatus = isUpload ? STATUS_PAYLOAD_TOO_LARGE : STATUS_BUSY;
+      return;
+    }
     requestPartial.reserve(total);
     requestPartialLen = total;
     part += FLAGS_LEN + HEADER_LEN;
@@ -362,20 +367,32 @@ void BLEUsermod::processInbox() {
 // RequestData for a request over BLE, so that it's answered from the same route table as HTTP
 class BLEUsermod::BleRequestData : public RequestData {
   public:
-    BleRequestData(BLEUsermod& ble, const std::string& path, const std::string& query, const std::string& etag, char* body = nullptr)
-      : body(body), _ble(ble), _path(path.c_str()), _query('&' + query + '&'), _etag(etag) {}
+    BleRequestData(BLEUsermod& ble, const std::string& path, const std::string& query, const std::string& etag, char* body = nullptr, size_t bodyLen = 0)
+      : body(body), bodyLen(bodyLen), _ble(ble), _path(path.c_str()), _query('&' + query + '&'), _etag(etag) {}
     char* const body;  // a POST's content, nullptr if it has none
+    const size_t bodyLen;
     const String& path() const override { return _path; }
     bool hasArg(const __FlashStringHelper* name) const override {
       std::string arg = std::string("&") + reinterpret_cast<const char*>(name);  // flash is memory-mapped on ESP32
       return _query.find(arg + '=') != std::string::npos || _query.find(arg + '&') != std::string::npos;
     }
-    String arg(const __FlashStringHelper* name) const override {  // not URL-decoded
+    String arg(const __FlashStringHelper* name) const override {
       std::string key = std::string("&") + reinterpret_cast<const char*>(name) + '=';
       size_t start = _query.find(key);
       if (start == std::string::npos) return String();
       start += key.size();
-      return String(_query.substr(start, _query.find('&', start) - start).c_str());
+      const size_t end = _query.find('&', start);
+      String value;
+      for (size_t i = start; i < end; i++) {  // URL-decode
+        const bool escaped = _query[i] == '%' && i + 2 < end && isxdigit(_query[i + 1]) && isxdigit(_query[i + 2]);
+        if (escaped) {
+          value += static_cast<char>(strtol(_query.substr(i + 1, 2).c_str(), nullptr, 16));
+          i += 2;
+          continue;
+        }
+        value += _query[i] == '+' ? ' ' : _query[i];
+      }
+      return value;
     }
     void send(const StaticPage& page) override {  // TODO: use page.file if it was uploaded (files over BLE: Task 16)
       _ble.sendStaticPage(page, _etag);
@@ -389,6 +406,14 @@ class BLEUsermod::BleRequestData : public RequestData {
     }
     void endText() override {
       _ble.startMessage(CH_REQUEST, _textCode, std::vector<uint8_t>(_text.begin(), _text.end()), true);
+    }
+    void sendFile(const String& path, bool download) override {  // TODO: download, the app can't save files yet
+      strip.waitForBus();  // accessing FS can cause output glitches on single core MCUs
+      File file = WLED_FS.open(path, "r");
+      const size_t len = file ? file.size() : 0;
+      _ble.startMessage(CH_REQUEST, file ? ble_proto::STATUS_OK : ble_proto::STATUS_NOT_FOUND, std::vector<uint8_t>());
+      _ble.tx[CH_REQUEST].file = file;
+      _ble.tx[CH_REQUEST].fileLen = len;
     }
   private:
     BLEUsermod& _ble;
@@ -429,6 +454,28 @@ void BLEUsermod::receiveSettings(BleRequestData& req) {
   std::vector<uint8_t> answer;
   if (status == ble_proto::STATUS_OK) answer.assign(success, success + strlen(success));
   startMessage(CH_REQUEST, status, std::move(answer));
+}
+
+// POST /upload?name=<file name>: stores the body as a file, with the same steps as an upload over HTTP
+void BLEUsermod::receiveUpload(BleRequestData& req) {
+  const String name = req.arg(F("name"));
+  uint16_t status = ble_proto::STATUS_BAD_REQUEST;
+  const __FlashStringHelper* text = F("File name or content missing");
+  if (!correctPIN) {
+    status = ble_proto::STATUS_UNAUTHORIZED;
+    text = F("Please unlock settings using PIN code!");
+  }
+  if (correctPIN && name.length() > 0 && req.body) {
+    strip.waitForBus();  // accessing FS can cause output glitches on single core MCUs
+    File file = openUpload(name);
+    const bool complete = file && file.write(reinterpret_cast<const uint8_t*>(req.body), req.bodyLen) == req.bodyLen;
+    status = complete ? ble_proto::STATUS_OK : ble_proto::STATUS_INSUFFICIENT_STORAGE;
+    text = F("Upload failed, storage full?");
+    if (complete) text = closeUpload(file, name);
+    if (!complete && file) file.close();
+  }
+  req.beginText(status, CONTENT_TYPE_PLAIN).print(text);
+  req.endText();
 }
 
 // GET /json...: the same answers as over HTTP, see serveJson() (wled00/json.cpp)
@@ -509,6 +556,7 @@ void BLEUsermod::handleRequest(std::string& request) {
     { "POST", "/json/cfg",     &BLEUsermod::receiveSettings },
     { "POST", "/json/state",   &BLEUsermod::receiveState },
     { "POST", "/json/si",      &BLEUsermod::receiveState },
+    { "POST", "/upload",       &BLEUsermod::receiveUpload },
     { "GET",  "/json",         &BLEUsermod::sendJson },
     { "GET",  "/presets.json", &BLEUsermod::sendPresets },
     { "GET",  "/skin.css",     &BLEUsermod::sendSkin },
@@ -521,6 +569,7 @@ void BLEUsermod::handleRequest(std::string& request) {
   }
   const size_t lineEnd = request.find('\n');
   char* body = lineEnd == std::string::npos ? nullptr : &request[lineEnd + 1];
+  const size_t bodyLen = body ? request.size() - lineEnd - 1 : 0;
   std::string line = request.substr(0, request.find_first_of("\r\n"));
   const std::string method = takeUntil(line, ' ');
   std::string query = takeUntil(line, ' ');
@@ -531,7 +580,7 @@ void BLEUsermod::handleRequest(std::string& request) {
     return;
   }
 
-  BleRequestData req(*this, path, query, etag, body);
+  BleRequestData req(*this, path, query, etag, body, bodyLen);
   for (const Route& route : routes) {
     const size_t len = strlen(route.path);
     if (method != route.method || path.compare(0, len, route.path) != 0) continue;
@@ -622,6 +671,8 @@ void BLEUsermod::startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&
   m.meta = meta;
   m.ext = ext;
   m.extLen = ext ? extLen : 0;
+  m.file = File();
+  m.fileLen = 0;
   m.status = status;
   m.sent = 0;
   m.headerSent = false;
@@ -671,7 +722,7 @@ bool BLEUsermod::sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk) {
   size_t pos = ble_proto::FLAGS_LEN;
   uint8_t flags = 0;
 
-  size_t total = m.body.size() + m.extLen;  // body (JSON or header lines), then ext (flash)
+  size_t total = m.body.size() + m.extLen + m.fileLen;  // body (JSON or header lines), then ext (flash) or file
   if (!m.headerSent) {
     flags |= ble_proto::FLAG_FIRST | (m.meta ? ble_proto::FLAG_META : 0);
     uint32_t len = total;
@@ -682,7 +733,15 @@ bool BLEUsermod::sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk) {
   size_t n = std::min(maxChunk - pos, total - m.sent);
   size_t fromBody = m.sent < m.body.size() ? std::min(n, m.body.size() - m.sent) : 0;
   if (fromBody) memcpy(buf + pos, m.body.data() + m.sent, fromBody);
-  if (n > fromBody) memcpy_P(buf + pos + fromBody, m.ext + (m.sent + fromBody - m.body.size()), n - fromBody);
+  if (n > fromBody && m.ext) memcpy_P(buf + pos + fromBody, m.ext + (m.sent + fromBody - m.body.size()), n - fromBody);
+  if (n > fromBody && m.fileLen) {
+    const size_t filePos = m.sent + fromBody - m.body.size();
+    if (!m.file.seek(filePos) || m.file.read(buf + pos + fromBody, n - fromBody) != n - fromBody) {  // changed or deleted meanwhile
+      DEBUG_PRINTLN(F("BLE: reading a file failed, message dropped"));
+      m = TxMessage();
+      return true;
+    }
+  }
   pos += n;
   if (m.sent + n == total) flags |= ble_proto::FLAG_LAST;
   buf[0] = flags;

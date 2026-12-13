@@ -94,7 +94,7 @@ class BLEUsermod : public Usermod {
     std::string requestPartial;             // request arriving in several writes
     size_t requestPartialLen = 0;           // its full length; 0 = none arriving
     uint16_t requestErrorStatus = 0;        // refused before it was complete (0 = none)
-    static const size_t MAX_REQUEST_LEN = 16384;  // as over HTTP (AsyncCallbackJsonWebHandler)
+    static const size_t MAX_REQUEST_LEN = 16384;  // as over HTTP (AsyncCallbackJsonWebHandler); uploads: free memory
 
     volatile bool subscribed[CH_COUNT] = {};
     volatile uint16_t peerHandle = 0;
@@ -105,6 +105,8 @@ class BLEUsermod : public Usermod {
       std::vector<uint8_t> body;
       const uint8_t* ext = nullptr;  // sent after body, read straight from flash (compiled-in page), not copied
       size_t extLen = 0;
+      File file;                     // or sent after body from the board's storage, read while sending
+      size_t fileLen = 0;
       bool meta = false;             // body starts with header lines (FLAG_META)
       uint16_t status = 0;
       size_t sent = 0;            // body bytes already sent
@@ -154,6 +156,7 @@ class BLEUsermod : public Usermod {
     // Request handlers, see the table in handleRequest()
     void receiveSettings(BleRequestData& req);
     void receiveState(BleRequestData& req);
+    void receiveUpload(BleRequestData& req);
     void sendJson(BleRequestData& req);
     void sendPresets(BleRequestData& req);
     void sendSkin(BleRequestData& req);
