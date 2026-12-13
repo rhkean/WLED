@@ -93,6 +93,10 @@ class BLEUsermod : public Usermod {
     std::deque<std::string> siInbox;     // SI writes (state patches), oldest first
     std::string requestInbox;               // newest request not yet handled
     bool requestWaiting = false;
+    std::string requestPartial;             // request arriving in several writes
+    size_t requestPartialLen = 0;           // its full length; 0 = none arriving
+    uint16_t requestErrorStatus = 0;        // refused before it was complete (0 = none)
+    static const size_t MAX_REQUEST_LEN = 16384;  // as over HTTP (AsyncCallbackJsonWebHandler)
     bool siInboxOverflow = false;
     static const uint8_t SI_INBOX_MAX = 8;
 
@@ -146,11 +150,11 @@ class BLEUsermod : public Usermod {
     // AI: below section - SI + Request characteristics (Task 15)
     void processInbox();
     void handleSiWrite(const std::string& patch);
-    void handleRequest(const std::string& request);
+    void receiveRequest(const uint8_t* data, size_t len);
+    void handleRequest(std::string& request);
     void queueSiPush();
     uint16_t buildJson(JsonTarget target, const RequestData& req, std::vector<uint8_t>& out);
     static void serializeModeData(JsonArray arr);
-    uint16_t postConfig(const std::string& json, std::vector<uint8_t>& out);
     void startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body, bool meta = false, const uint8_t* ext = nullptr, size_t extLen = 0);
     class BleRequestData;
     void sendStaticPage(const StaticPage& page, const std::string& knownEtag);  // Task 16

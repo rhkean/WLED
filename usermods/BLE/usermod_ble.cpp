@@ -277,9 +277,51 @@ void BLEUsermod::onBleWrite(Channel ch, const uint8_t* data, size_t len, uint16_
     if (siInbox.size() >= SI_INBOX_MAX) { siInboxOverflow = true; return; }  // reported as 503
     siInbox.emplace_back(reinterpret_cast<const char*>(data), len);
   } else {
-    requestInbox.assign(reinterpret_cast<const char*>(data), len);  // replaces a request not yet started
-    requestWaiting = true;
+    receiveRequest(data, len);
   }
+}
+
+// NimBLE host task, inboxMutex held: a write to Request, either a whole request (plain text) or a part of a longer one
+// (see ble_characteristics.h). A complete request replaces one not yet started.
+void BLEUsermod::receiveRequest(const uint8_t* data, size_t len) {
+  using namespace ble_proto;
+  if (len == 0) return;
+  const uint8_t flags = data[0];
+  const char* part = reinterpret_cast<const char*>(data);
+  if (flags & FLAG_FIRST) {
+    requestPartial = std::string();
+    requestPartialLen = 0;
+    if (len < FLAGS_LEN + HEADER_LEN) { requestErrorStatus = STATUS_BAD_REQUEST; return; }
+    const size_t total = data[3] | data[4] << 8 | data[5] << 16 | static_cast<size_t>(data[6]) << 24;
+    if (total == 0) { requestErrorStatus = STATUS_BAD_REQUEST; return; }
+    if (total > MAX_REQUEST_LEN) { requestErrorStatus = STATUS_PAYLOAD_TOO_LARGE; return; }
+    if (getContiguousFreeHeap() < total + MIN_HEAP_SIZE) { requestErrorStatus = STATUS_BUSY; return; }
+    requestPartial.reserve(total);
+    requestPartialLen = total;
+    part += FLAGS_LEN + HEADER_LEN;
+    len -= FLAGS_LEN + HEADER_LEN;
+  } else if ((flags & ~FLAG_LAST) == 0) {
+    if (requestPartialLen == 0) return;  // rest of a refused request
+    part += FLAGS_LEN;
+    len -= FLAGS_LEN;
+  } else {  // plain text
+    requestPartial = std::string();
+    requestPartialLen = 0;
+    requestInbox.assign(part, len);
+    requestWaiting = true;
+    return;
+  }
+  const bool tooLong = len > requestPartialLen - requestPartial.size();
+  if (!tooLong) requestPartial.append(part, len);
+  if (!tooLong && !(flags & FLAG_LAST)) return;  // more to come
+  if (!tooLong && requestPartial.size() == requestPartialLen) {
+    requestInbox = std::move(requestPartial);
+    requestWaiting = true;
+  } else {
+    requestErrorStatus = STATUS_BAD_REQUEST;
+  }
+  requestPartial = std::string();
+  requestPartialLen = 0;
 }
 
 // NimBLE host task
@@ -297,6 +339,9 @@ void BLEUsermod::resetLink() {
     siInbox.clear();
     requestInbox.clear();
     requestWaiting = false;
+    requestPartial = std::string();
+    requestPartialLen = 0;
+    requestErrorStatus = 0;
     siInboxOverflow = false;
   }
   for (uint8_t ch = 0; ch < CH_COUNT; ch++) {
@@ -314,16 +359,20 @@ void BLEUsermod::processInbox() {
   std::string request;
   bool haveRequest = false;
   bool overflow = false;
+  uint16_t requestError = 0;
   {
     std::lock_guard<std::mutex> lock(inboxMutex);
     patches.swap(siInbox);
     if (requestWaiting) { request.swap(requestInbox); requestWaiting = false; haveRequest = true; }
+    requestError = requestErrorStatus;
+    requestErrorStatus = 0;
     overflow = siInboxOverflow;
     siInboxOverflow = false;
   }
   for (const std::string& patch : patches) handleSiWrite(patch);
   if (overflow) siErrorStatus = ble_proto::STATUS_BUSY;
   if (haveRequest) handleRequest(request);
+  else if (requestError && subscribed[CH_REQUEST]) startMessage(CH_REQUEST, requestError, std::vector<uint8_t>());
 }
 
 // Same handling as a /ws message (wled00/ws.cpp): {"v":true} alone asks for the state, anything else is applied
@@ -380,37 +429,9 @@ class BLEUsermod::BleRequestData : public RequestData {
     uint16_t _textCode = 0;
 };
 
-// POST /json/cfg, so far only to enter the settings PIN: {"pin":"1234","sv":false}, as the PIN page sends it.
-// Same order as over HTTP: the PIN is checked first (with its wait between attempts), settings only after that.
-// TODO: apply settings too, once a request can be longer than one write.
-uint16_t BLEUsermod::postConfig(const std::string& json, std::vector<uint8_t>& out) {
-  if (!requestJSONBufferLock(USERMOD_ID_BLE)) return ble_proto::STATUS_BUSY;
-  uint16_t status = ble_proto::STATUS_OK;
-  DeserializationError error = deserializeJson(*pDoc, json.data(), json.size());
-  JsonObject root = pDoc->as<JsonObject>();
-  if (error || root.isNull()) {
-    status = ble_proto::STATUS_BAD_REQUEST;
-  } else {
-    if (root.containsKey("pin")) checkSettingsPIN(root["pin"].as<const char*>());
-    if (!correctPIN && strlen(settingsPIN) > 0) {
-      status = ble_proto::STATUS_UNAUTHORIZED;
-    } else {
-      for (JsonPair setting : root) {
-        if (setting.key() != "pin" && setting.key() != "sv") status = ble_proto::STATUS_NOT_IMPLEMENTED;
-      }
-    }
-  }
-  releaseJSONBufferLock();
-  if (status == ble_proto::STATUS_OK) {
-    static const char success[] = "{\"success\":true}";
-    out.assign(success, success + strlen(success));
-  }
-  return status;
-}
-
 // Request line: "<METHOD> <path>[ <etag>]" (etag: of the copy the phone has, only used for web UI pages).
-// A POST's body follows on the next line.
-void BLEUsermod::handleRequest(const std::string& request) {
+// A POST's body follows on the next line; it is parsed in place.
+void BLEUsermod::handleRequest(std::string& request) {
   if (!subscribed[CH_REQUEST]) {
     DEBUG_PRINTLN(F("BLE: request ignored - phone isn't subscribed to Request"));
     return;
@@ -437,7 +458,11 @@ void BLEUsermod::handleRequest(const std::string& request) {
       status = ble_proto::STATUS_BAD_REQUEST;
     } else if (method == "POST" && path == "/json/cfg") {
       size_t lineEnd = request.find('\n');
-      status = postConfig(lineEnd == std::string::npos ? std::string() : request.substr(lineEnd + 1), body);
+      if (lineEnd != std::string::npos) status = receiveConfig(&request[lineEnd + 1], USERMOD_ID_BLE);  // as over HTTP
+      if (status == ble_proto::STATUS_OK) {
+        static const char success[] = "{\"success\":true}";
+        body.assign(success, success + strlen(success));
+      }
     } else if (method != "GET") {
       status = ble_proto::STATUS_METHOD_NOT_ALLOWED;
     } else if (path == "/skin.css") {

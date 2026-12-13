@@ -17,6 +17,10 @@
 // FLAG_META (first chunk only): the body starts with text header lines "Name: value\n", ended by an empty
 // line "\n", like HTTP headers (ETag, Content-Type, Content-Encoding); the content follows. The body length
 // includes them. File answers (web UI pages) carry them; JSON answers don't.
+//
+// A request longer than one write (512 bytes) is sent the same way, in several writes: the first one has the flags,
+// two unused bytes (0) in place of the status, and the full length. Shorter requests are written as plain text;
+// their first byte is a letter, never a flags byte (0x80, 0x00 or 0x40).
 namespace ble_proto {
   constexpr uint8_t FLAG_FIRST = 0x80;  // first chunk of a message (carries the header)
   constexpr uint8_t FLAG_LAST  = 0x40;  // last chunk of a message (both flags set: single-chunk message)
@@ -37,7 +41,8 @@ namespace ble_proto {
   constexpr uint16_t STATUS_UNAUTHORIZED       = 401;  // settings PIN missing, wrong, or sent too soon after the last attempt
   constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
   constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // method the path doesn't take
-  constexpr uint16_t STATUS_NOT_IMPLEMENTED    = 501;  // unknown /json path, or settings in POST /json/cfg (only the PIN is accepted)
+  constexpr uint16_t STATUS_PAYLOAD_TOO_LARGE  = 413;  // request longer than MAX_REQUEST_LEN
+  constexpr uint16_t STATUS_NOT_IMPLEMENTED    = 501;  // unknown /json path
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too many queued writes; retry
 }
 // AI: end
