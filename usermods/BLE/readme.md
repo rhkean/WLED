@@ -125,6 +125,18 @@ last write:   [0x40][request ...]
 
 Status codes are HTTP-style (100, 200, 304, 400, 401, 403, 404, 405, 413, 500, 501, 503). Error messages have an empty body, except for uploads and updates. To reassemble, start a new buffer on a first chunk (dropping any unfinished one), append each chunk's body bytes, and parse the JSON after the last chunk. Constants: `ble_characteristics.h`.
 
+## Broadcast
+
+The board also sends its state to every phone nearby, without a connection or pairing, as service data of the service UUID in the scan response:
+
+| Byte | Content |
+|---|---|
+| 0 | Flags: `0x01` the light is on, `0x02` a phone is connected, so no other one can connect now |
+| 1 | Brightness (when off: the one it had before) |
+| 2-4 | First color of the main segment: red, green, blue |
+
+More bytes may follow in later versions. While a phone is connected, the board is still visible, but refuses connections.
+
 ## Build Flags
 
 The `RHKeanBLE_S3` environment extends `esp32s3dev_8MB_opi` and adds:
@@ -158,7 +170,8 @@ How it works: legacy pairing is compiled out of NimBLE with `MYNEWT_VAL_BLE_SM_L
 ### Threat Model
 - **Authorized users:** BLE pairing is out-of-band; assumes secure pairing process
 - **Bonded device:** Device must have been paired before; no anonymous connections
-- **Encryption:** All traffic encrypted (AES-128 by default in NimBLE)
+- **Encryption:** All traffic of a connection encrypted (AES-128 by default in NimBLE)
+- **Broadcast:** On/off, brightness and one color are sent unencrypted and can be read by anyone nearby (see [Broadcast](#broadcast))
 - **Authentication:** BLE pairing provides mutual authentication
 
 ### Limitations

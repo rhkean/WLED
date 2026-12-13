@@ -51,6 +51,12 @@ namespace ble_proto {
   constexpr uint16_t STATUS_NOT_IMPLEMENTED    = 501;  // unknown /json path
   constexpr uint16_t STATUS_INSUFFICIENT_STORAGE = 507;  // upload that doesn't fit in the board's storage
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too little memory; retry
+
+  // Broadcast: what any phone nearby can read without connecting or pairing. Sent in the scan response as service data
+  // of the service UUID: flags, brightness, then the main segment's first color (R, G, B). More bytes may follow later.
+  constexpr uint8_t BROADCAST_ON    = 0x01;  // the light is on; when off, the brightness is the one it had before
+  constexpr uint8_t BROADCAST_BUSY  = 0x02;  // a phone is connected: no other one can connect now
+  constexpr size_t  BROADCAST_LEN   = 5;
 }
 // AI: end
 

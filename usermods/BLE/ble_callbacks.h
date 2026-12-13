@@ -47,7 +47,7 @@ class BLEUsermodServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
       DEBUG_PRINT(F("BLE: Client connected: "));
       DEBUG_PRINTLN(connInfo.getAddress().toString().c_str());
-      // One phone at a time. Advertising already stops on connect; this catches anything that slips through.
+      // One phone at a time. The board refuses others meanwhile (updateBroadcast()); this catches anything that slips through.
       if (pServer->getConnectedCount() > 1) {
         DEBUG_PRINTLN(F("BLE: Already connected to a phone - dropping second connection"));
         pServer->disconnect(connInfo);
@@ -65,7 +65,7 @@ class BLEUsermodServerCallbacks : public NimBLEServerCallbacks {
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) override {
       DEBUG_PRINT(F("BLE: Client disconnected, reason: "));
       DEBUG_PRINTLN(reason);
-      // Advertising restarts automatically: initBLE() enables NimBLEServer::advertiseOnDisconnect (off by default in 2.x)
+      // BLEUsermod::updateBroadcast() makes the board connectable again
     }
 
     uint32_t onPassKeyDisplay() override {

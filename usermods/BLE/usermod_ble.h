@@ -4,6 +4,7 @@
 
 #include "wled.h"
 #include "ota_update.h"  // wled.h leaves it out with WLED_DISABLE_OTA
+#include "ble_characteristics.h"
 #include <mutex>
 #include <string>
 #include <vector>
@@ -148,6 +149,11 @@ class BLEUsermod : public Usermod {
     static const uint32_t FASTEST_RETRY_MS = 500;
     uint32_t lastFastestAsk = 0;
 
+    // State in the advertisement (see ble_characteristics.h), checked this often
+    static const uint32_t BROADCAST_INTERVAL_MS = 250;
+    uint8_t broadcast[ble_proto::BROADCAST_LEN] = {};  // what is being sent
+    uint32_t lastBroadcastCheck = 0;
+
     // SI pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
     unsigned long seenInterfaceUpdate = 0;
     bool siDirty = false;              // changed since the last push
@@ -161,6 +167,7 @@ class BLEUsermod : public Usermod {
     void initBLE();
     void deinitBLE();
     // AI: below section - SI + Request characteristics (Task 15)
+    void updateBroadcast(bool isBusy);
     void processInbox();
     void receiveRequest(const uint8_t* data, size_t len);
     void handleRequest(std::string& request);

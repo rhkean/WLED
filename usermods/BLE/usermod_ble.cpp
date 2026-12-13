@@ -75,7 +75,9 @@ void BLEUsermod::loop() {
   enforceBondedOnly();
 
   // AI: below section - SI + Request characteristics (Task 15)
-  if (static_cast<NimBLEServer*>(pServer)->getConnectedCount() == 0) {
+  const bool isConnected = static_cast<NimBLEServer*>(pServer)->getConnectedCount() > 0;
+  updateBroadcast(isConnected);
+  if (!isConnected) {
     if (linkActive) resetLink();  // phone gone: drop queued work and unsent messages
     return;
   }
@@ -202,7 +204,6 @@ void BLEUsermod::initBLE() {
   NimBLEServer* pSrv = static_cast<NimBLEServer*>(pServer);
   ble_usermod_detail::pairingModeFlag = &pairingMode;  // read by the repeat-pairing policy (ble_callbacks.h)
   pSrv->setCallbacks(new BLEUsermodServerCallbacks());
-  pSrv->advertiseOnDisconnect(true);  // 1.x behaviour; 2.x defaults to false
 
   // Create the service with 128-bit UUID
   DEBUG_PRINTLN(F("BLE Usermod: Creating BLE service"));
@@ -241,7 +242,7 @@ void BLEUsermod::initBLE() {
   pAdv->setName(WLED_PRODUCT_NAME);    // 2.x no longer advertises the device name automatically
   pAdv->setMinInterval(0x20);  // 20ms
   pAdv->setMaxInterval(0x40);  // 40ms
-  pAdv->start();
+  pAdv->start();  // updateBroadcast() adds the state
 
   DEBUG_PRINTLN(F("BLE Usermod: NimBLE initialization complete"));
 }
@@ -271,6 +272,41 @@ void BLEUsermod::deinitBLE() {
   pService = nullptr;
 
   DEBUG_PRINTLN(F("BLE Usermod: BLE cleanup complete"));
+}
+// AI: end
+
+// AI: below section - state in the advertisement
+// Keeps advertising, with the current state in the packet. While a phone is connected, the board stays visible but
+// refuses connections (BROADCAST_BUSY). Also starts advertising again when it has stopped (a connection ends it).
+void BLEUsermod::updateBroadcast(bool isBusy) {
+  using namespace ble_proto;
+  const uint32_t now = millis();
+  if (now - lastBroadcastCheck < BROADCAST_INTERVAL_MS) return;
+  lastBroadcastCheck = now;
+
+  const uint32_t color = strip.getMainSegment().colors[0];
+  const uint8_t flags = (bri > 0 ? BROADCAST_ON : 0) | (isBusy ? BROADCAST_BUSY : 0);
+  const uint8_t data[BROADCAST_LEN] = { flags, briLast, R(color), G(color), B(color) };  // same on/bri as /json/state
+
+  NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
+  const bool restart = !pAdv->isAdvertising() || ((flags ^ broadcast[0]) & BROADCAST_BUSY);
+  if (!restart && memcmp(data, broadcast, sizeof(data)) == 0) return;
+
+  if (restart) {
+    pAdv->stop();
+    pAdv->setConnectableMode(isBusy ? BLE_GAP_CONN_MODE_NON : BLE_GAP_CONN_MODE_UND);
+    pAdv->setDiscoverableMode(BLE_GAP_DISC_MODE_GEN);  // the line above removes the flags Android's scan looks for
+    // In units of 0.625 ms. Bluetooth 4.2 (classic ESP32) needs at least 100 ms when not connectable
+    pAdv->setMinInterval(isBusy ? 0xA0 : 0x20);  // 100 ms, or 20 ms
+    pAdv->setMaxInterval(isBusy ? 0xF0 : 0x40);  // 150 ms, or 40 ms
+  }
+  // 31 bytes: the service data takes 18 + BROADCAST_LEN and the name 2 + its length, so 6 characters are left for it
+  NimBLEAdvertisementData scanResponse;
+  scanResponse.setServiceData(NimBLEUUID(BLE_SERVICE_UUID_STR), data, sizeof(data));
+  scanResponse.setName(std::string(WLED_PRODUCT_NAME).substr(0, 6));
+  if (!pAdv->setScanResponseData(scanResponse)) return;  // tried again at the next check
+  if (restart && !pAdv->start()) return;
+  memcpy(broadcast, data, sizeof(data));
 }
 // AI: end
 
