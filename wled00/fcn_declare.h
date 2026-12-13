@@ -205,6 +205,7 @@ enum class JsonTarget : uint8_t { // answers to GET /json..., see getJsonTarget(
 JsonTarget getJsonTarget(const String& path);
 void serializeJsonTarget(JsonTarget target, const RequestData& req, JsonVariant root);
 void serveJson(RequestData& req);
+int receiveConfig(char* json, uint8_t lockModule);
 // AI: end
 #ifdef WLED_ENABLE_JSONLIVE
 bool serveLiveLeds(AsyncWebServerRequest* request, uint32_t wsClient = 0);

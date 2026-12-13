@@ -492,11 +492,15 @@ void initServer()
   });
 
   AsyncCallbackJsonWebHandler* handler = new AsyncCallbackJsonWebHandler(FPSTR(_json), [](AsyncWebServerRequest *request) {
-    bool verboseResponse = false;
-    bool isConfig = false;
-
-    if (request->url().indexOf(F("cfg")) > -1 && !inLocalSubnet(request->client()->remoteIP())) { // settings changes only from the local subnet
-      serveJsonError(request, 403, ERR_DENIED);
+    if (request->url().indexOf(F("cfg")) > -1) {
+      if (!inLocalSubnet(request->client()->remoteIP())) { // settings changes only from the local subnet
+        serveJsonError(request, 403, ERR_DENIED);
+        return;
+      }
+      const int status = receiveConfig((char*)(request->_tempObject), JSON_LOCK_SERVER);
+      if (status == 503) request->deferResponse();
+      else if (status != 200) serveJsonError(request, status, status == 400 ? ERR_JSON : ERR_DENIED); // 401 means "settings PIN required" (the page asks for it)
+      else request->send(200, CONTENT_TYPE_JSON, F("{\"success\":true}"));
       return;
     }
 
@@ -514,48 +518,26 @@ void initServer()
     }
     if (root.containsKey("pin")) checkSettingsPIN(root["pin"].as<const char*>());
 
-    const String& url = request->url();
-    isConfig = url.indexOf(F("cfg")) > -1;
-    if (!isConfig) {
-      /*
-      #ifdef WLED_DEBUG
-        DEBUG_PRINTLN(F("Serialized HTTP"));
-        serializeJson(root,Serial);
-        DEBUG_PRINTLN();
-      #endif
-      */
-      verboseResponse = deserializeState(root);
-    } else {
-      if (!correctPIN && strlen(settingsPIN)>0) {
-        releaseJSONBufferLock();
-        serveJsonError(request, 401, ERR_DENIED);
-        return;
-      }
-      lastEditTime = millis(); // authorized settings change: restart the PIN timeout
-      bool denied = false;
-      verboseResponse = deserializeConfig(root, false, &denied); //use verboseResponse to determine whether cfg change should be saved immediately
-      if (denied) { // OTA-protected settings without the correct OTA password: nothing was applied
-        releaseJSONBufferLock();
-        serveJsonError(request, 403, ERR_DENIED); // 401 means "settings PIN required" (the page asks for it)
-        return;
-      }
-    }
+    /*
+    #ifdef WLED_DEBUG
+      DEBUG_PRINTLN(F("Serialized HTTP"));
+      serializeJson(root,Serial);
+      DEBUG_PRINTLN();
+    #endif
+    */
+    const bool verboseResponse = deserializeState(root);
     releaseJSONBufferLock();
 
     if (verboseResponse) {
-      if (!isConfig) {
-        lastInterfaceUpdate = millis(); // prevent WS update until cooldown
-        interfaceUpdateCallMode = CALL_MODE_WS_SEND; // override call mode & schedule WS update
-        #ifndef WLED_DISABLE_MQTT
-        // publish state to MQTT as requested in wled#4643 even if only WS response selected
-        publishMqtt();
-        #endif
-        HttpRequestData req(request);
-        serveJson(req);
-        return; //if JSON contains "v"
-      } else {
-        configNeedsWrite = true; //Save new settings to FS
-      }
+      lastInterfaceUpdate = millis(); // prevent WS update until cooldown
+      interfaceUpdateCallMode = CALL_MODE_WS_SEND; // override call mode & schedule WS update
+      #ifndef WLED_DISABLE_MQTT
+      // publish state to MQTT as requested in wled#4643 even if only WS response selected
+      publishMqtt();
+      #endif
+      HttpRequestData req(request);
+      serveJson(req);
+      return; //if JSON contains "v"
     }
     request->send(200, CONTENT_TYPE_JSON, F("{\"success\":true}"));
   }, JSON_BUFFER_SIZE);
