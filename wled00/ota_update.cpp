@@ -41,25 +41,23 @@ constexpr size_t METADATA_OFFSET = 0x1000;     // ESP8266: metadata appears at 4
 constexpr size_t METADATA_SEARCH_RANGE = 512;  // bytes
 
 // State structure for update process
-namespace {
-  struct UpdateContext {
-    // State flags
-    // FUTURE: the flags could be replaced by a state machine
-    bool replySent = false;
-    bool needsRestart = false;
-    bool updateStarted = false;
-    bool uploadComplete = false;
-    bool releaseCheckPassed = false;
-    String errorMessage;
+struct UpdateContext {
+  // State flags
+  // FUTURE: the flags could be replaced by a state machine
+  bool replySent = false;
+  bool needsRestart = false;
+  bool updateStarted = false;
+  bool uploadComplete = false;
+  bool releaseCheckPassed = false;
+  String errorMessage;
 
-    // Buffer to hold block data across posts, if needed
-    std::vector<uint8_t> releaseMetadataBuffer;
+  // Buffer to hold block data across posts, if needed
+  std::vector<uint8_t> releaseMetadataBuffer;
 
-    #ifdef SUPPORT_GZIPPED_OTA
-    bool gzipDetected         = false;  // upload is a gzip stream (eboot will decompress at boot)
-    #endif
-  };
-}
+  #ifdef SUPPORT_GZIPPED_OTA
+  bool gzipDetected         = false;  // upload is a gzip stream (eboot will decompress at boot)
+  #endif
+};
 
 /**
  * Check if OTA should be allowed based on release compatibility using custom description
@@ -191,11 +189,8 @@ static void validateGzippedOTA(UpdateContext* context) {
 }
 #endif
 
-static void endOTA(AsyncWebServerRequest *request) {
-  UpdateContext* context = reinterpret_cast<UpdateContext*>(request->_tempObject);
-  request->_tempObject = nullptr;
-
-  DEBUG_PRINTF_P(PSTR("EndOTA %x --> %x (%d)\n"), (uintptr_t)request,(uintptr_t) context, context ? context->uploadComplete : 0);
+void endOTA(UpdateContext* context) {
+  DEBUG_PRINTF_P(PSTR("EndOTA %x (%d)\n"), (uintptr_t) context, context ? context->uploadComplete : 0);
   if (context) {
     if (context->updateStarted) {  // We initialized the update
       // We use Update.end() because not all forms of Update() support an abort.
@@ -221,17 +216,21 @@ static void endOTA(AsyncWebServerRequest *request) {
   }
 };
 
-static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
+static void endOTA(AsyncWebServerRequest *request) {
+  UpdateContext* context = reinterpret_cast<UpdateContext*>(request->_tempObject);
+  request->_tempObject = nullptr;
+  endOTA(context);
+}
+
+UpdateContext* createOTA() {
+  return new (std::nothrow) UpdateContext {};
+}
+
+bool beginOTA(UpdateContext* context, size_t updateSize, bool skipValidation)
 {
   #ifdef ESP8266
   Update.runAsync(true);
   #endif
-
-  if (Update.isRunning()) {
-      request->send(503);
-      setOTAReplied(request);
-      return false;
-  }
 
   #if WLED_WATCHDOG_TIMEOUT > 0
   WLED::instance().disableWatchdog();
@@ -243,16 +242,13 @@ static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
   strip.resetSegments();  // free as much memory as you can
   context->needsRestart = true;
 
-  DEBUG_PRINTF_P(PSTR("OTA Update Start, %x --> %x\n"), (uintptr_t)request,(uintptr_t) context);
+  DEBUG_PRINTF_P(PSTR("OTA Update Start, %x\n"), (uintptr_t) context);
 
-  auto skipValidationParam = request->getParam("skipValidation", true);
-  if (skipValidationParam && (skipValidationParam->value() == "1")) {
+  if (skipValidation) {
     context->releaseCheckPassed = true;
     DEBUG_PRINTLN(F("OTA validation skipped by user"));
   }
 
-  // Begin update with the firmware size from content length
-  size_t updateSize = request->contentLength() > 0 ? request->contentLength() : ((ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000);
   if (!Update.begin(updateSize)) {
     context->errorMessage = Update.UPDATE_ERROR();
     DEBUG_PRINTF_P(PSTR("OTA Failed to begin: %s\n"), context->errorMessage.c_str());
@@ -267,7 +263,7 @@ static bool beginOTA(AsyncWebServerRequest *request, UpdateContext* context)
 // Returns true if successful, false on failure.
 bool initOTA(AsyncWebServerRequest *request) {
   // Allocate update context
-  UpdateContext* context = new (std::nothrow) UpdateContext {};
+  UpdateContext* context = createOTA();
   if (context) {
     request->_tempObject = context;
     request->onDisconnect([=]() { endOTA(request); });  // ensures we restart on failure
@@ -289,6 +285,12 @@ void setOTAReplied(AsyncWebServerRequest *request) {
 // Ready:    result available; empty string = success (200), non-empty = failure (500).
 std::pair<OTAResultStatus, String> getOTAResult(AsyncWebServerRequest* request) {
   UpdateContext* context = reinterpret_cast<UpdateContext*>(request->_tempObject);
+  auto result = getOTAResult(context);
+  request->_tempObject = context;
+  return result;
+}
+
+std::pair<OTAResultStatus, String> getOTAResult(UpdateContext*& context) {
   if (!context) return { OTAResultStatus::Ready, F("OTA context unexpectedly missing") };
   if (context->replySent) return { OTAResultStatus::Replied, {} };
 
@@ -305,7 +307,8 @@ std::pair<OTAResultStatus, String> getOTAResult(AsyncWebServerRequest* request) 
 
   if (context->updateStarted) {
     // Release the OTA context now.
-    endOTA(request);
+    endOTA(context);
+    context = nullptr;
     if (Update.hasError()) {
       return { OTAResultStatus::Ready, Update.UPDATE_ERROR() };
     } else {
@@ -330,8 +333,25 @@ void handleOTAData(AsyncWebServerRequest *request, size_t index, uint8_t *data, 
   if (context->replySent || (context->errorMessage.length())) return;
 
   if (index == 0) {
-    if (!beginOTA(request, context)) return;
+    if (Update.isRunning()) {
+      request->send(503);
+      setOTAReplied(request);
+      return;
+    }
+    auto skipValidationParam = request->getParam("skipValidation", true);
+    // Begin update with the firmware size from content length
+    size_t updateSize = request->contentLength() > 0 ? request->contentLength() : ((ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000);
+    if (!beginOTA(context, updateSize, skipValidationParam && (skipValidationParam->value() == "1"))) return;
+  }
 
+  writeOTA(context, index, data, len, isFinal);
+}
+
+void writeOTA(UpdateContext* context, size_t index, uint8_t *data, size_t len, bool isFinal)
+{
+  if (context->errorMessage.length()) return;
+
+  if (index == 0) {
     #ifdef SUPPORT_GZIPPED_OTA
     if (len >= 2 && data[0] == 0x1F && data[1] == 0x8B) {
       DEBUG_PRINTLN(F("OTA: gzipped firmware detected"));
