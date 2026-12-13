@@ -407,11 +407,14 @@ class BLEUsermod::BleRequestData : public RequestData {
     void endText() override {
       _ble.startMessage(CH_REQUEST, _textCode, std::vector<uint8_t>(_text.begin(), _text.end()), true);
     }
-    void sendFile(const String& path, bool download) override {  // TODO: download, the app can't save files yet
+    void sendFile(const String& path, bool download) override {
       strip.waitForBus();  // accessing FS can cause output glitches on single core MCUs
       File file = WLED_FS.open(path, "r");
       const size_t len = file ? file.size() : 0;
-      _ble.startMessage(CH_REQUEST, file ? ble_proto::STATUS_OK : ble_proto::STATUS_NOT_FOUND, std::vector<uint8_t>());
+      std::string meta;
+      if (file && download) meta = std::string("Content-Disposition: attachment; filename=\"") + path.substring(path.lastIndexOf('/') + 1).c_str() + "\"\n\n";
+      const bool hasMeta = !meta.empty();
+      _ble.startMessage(CH_REQUEST, file ? ble_proto::STATUS_OK : ble_proto::STATUS_NOT_FOUND, std::vector<uint8_t>(meta.begin(), meta.end()), hasMeta);
       _ble.tx[CH_REQUEST].file = file;
       _ble.tx[CH_REQUEST].fileLen = len;
     }

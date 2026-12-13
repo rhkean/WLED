@@ -79,7 +79,7 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 | `/json/cfg`, `/json/net`, `/json/pins` and the other `/json` paths | Same as over HTTP, except `/json/live` (501) |
 | `/presets.json` | The presets file, with a `Content-Type` header line (404 if there is none) |
 | `/live` | The current LED colors for Peek, binary, in the format of the WebSocket's `{"lv":true}`: `L`, version (1; 2 = matrix, then width and height), then R, G, B per LED. One picture per request |
-| `/edit` | The file editor and its functions (`?func=list`, `edit`, `download`, `delete`), as over HTTP: 401 while the settings are locked, 403 for the file with the passwords |
+| `/edit` | The file editor and its functions (`?func=list`, `edit`, `download`, `delete`), as over HTTP: 401 while the settings are locked, 403 for the file with the passwords. `download` adds a `Content-Disposition` header line with the file's name |
 | `POST /upload?name=<file name>` | Stores the body as a file, as an upload over HTTP does (without its multipart format). 401 while the settings are locked, 413 if it doesn't fit in the board's free memory, 507 if its storage is full |
 | `/skin.css` | Empty CSS, as HTTP sends when no skin is uploaded (an uploaded skin isn't read over BLE yet) |
 | `/` | The web UI page (gzip), or the welcome page on a new device as over HTTP (`/?sliders` skips it), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. Unlike HTTP, an `/index.htm` uploaded to the board isn't used |
