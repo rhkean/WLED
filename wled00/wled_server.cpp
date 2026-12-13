@@ -23,11 +23,8 @@
 #include "html_edit.h"
 
 // forward declarations
-static void createEditHandler();
-
 // Runtime state private to this file - previously WLED_GLOBAL, a leftover from
 // when all state lived in one big extern block regardless of who used it.
-static AsyncWebHandler *editHandler = nullptr;
 static String messageHead, messageSub;
 static byte optionType;
 
@@ -55,6 +52,7 @@ static const char _omggif_js[]       PROGMEM = "/omggif.js";
 #endif
 static const char _style_css[]       PROGMEM = "/style.css";
 static const char _favicon_ico[]     PROGMEM = "/favicon.ico";
+static const char _edit[]            PROGMEM = "/edit";
 static const char _cpal_htm[]        PROGMEM = "/cpal.htm";
 static const char _liveview[]        PROGMEM = "/liveview";
 #if defined(WLED_ENABLE_WEBSOCKETS) && !defined(WLED_DISABLE_2D)
@@ -221,132 +219,38 @@ static String msgProcessor(const String& var)
 }
 
 
+// Opens a file for an upload. The caller checks the settings PIN, writes the content, then calls closeUpload()
+File openUpload(const String& filename) {
+  const String path = filename.charAt(0) == '/' ? filename : '/' + filename; // prepend slash if missing
+  DEBUG_PRINTF_P(PSTR("Uploading %s\n"), path.c_str());
+  if (path.equals(FPSTR(getPresetsFileName()))) presetsModifiedTime = toki.second();
+  return WLED_FS.open(path, "w");
+}
+
+// Closes an uploaded file and starts using it. Returns the message for the user
+const __FlashStringHelper* closeUpload(File& file, const String& filename) {
+  file.close();
+  cacheInvalidate++;
+  updateFSInfo(); // refresh memory usage info
+  if (filename.indexOf(F("cfg.json")) >= 0) { // check for filename with or without slash
+    doReboot = true;
+    return F("Config restore ok.\nRebooting...");
+  }
+  if (filename.indexOf(F("palette")) >= 0 && filename.indexOf(F(".json")) >= 0) loadCustomPalettes();
+  return F("File Uploaded!");
+}
+
 static void handleUpload(AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data, size_t len, bool isFinal) {
   if (!correctPIN) {
     if (isFinal) request->send(401, FPSTR(CONTENT_TYPE_PLAIN), FPSTR(s_unlock_cfg));
     return;
   }
-  if (!index) {
-    String finalname = filename;
-    if (finalname.charAt(0) != '/') {
-      finalname = '/' + finalname; // prepend slash if missing
-    }
-
-    request->_tempFile = WLED_FS.open(finalname, "w");
-    DEBUG_PRINTF_P(PSTR("Uploading %s\n"), finalname.c_str());
-    if (finalname.equals(FPSTR(getPresetsFileName()))) presetsModifiedTime = toki.second();
-  }
-  if (len) {
-    request->_tempFile.write(data,len);
-  }
-  if (isFinal) {
-    request->_tempFile.close();
-    if (filename.indexOf(F("cfg.json")) >= 0) { // check for filename with or without slash
-      doReboot = true;
-      request->send(200, FPSTR(CONTENT_TYPE_PLAIN), F("Config restore ok.\nRebooting..."));
-    } else {
-      if (filename.indexOf(F("palette")) >= 0 && filename.indexOf(F(".json")) >= 0) loadCustomPalettes();
-      request->send(200, FPSTR(CONTENT_TYPE_PLAIN), F("File Uploaded!"));
-    }
-    cacheInvalidate++;
-    updateFSInfo(); // refresh memory usage info
-  }
+  if (!index) request->_tempFile = openUpload(filename);
+  if (len) request->_tempFile.write(data,len);
+  if (isFinal) request->send(200, FPSTR(CONTENT_TYPE_PLAIN), closeUpload(request->_tempFile, filename));
 }
 
 static const char _edit_htm[] PROGMEM = "/edit.htm";
-
-static void createEditHandler() {
-  if (editHandler != nullptr) server.removeHandler(editHandler);
-
-  editHandler = &server.on(F("/edit"), static_cast<WebRequestMethod>(HTTP_GET), [](AsyncWebServerRequest *request) {
-    // PIN check for GET/DELETE, for POST it is done in handleUpload()
-    if (!correctPIN) {
-      serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_cfg), 254);
-      return;
-    }
-    const String& func = request->arg(FPSTR(s_func));
-    bool legacyList = false;
-    if (request->hasArg(FPSTR(s_list))) {
-      legacyList = true; // support for '?list=/'
-    }
-
-    if(func.length() == 0 && !legacyList) {
-      // default: serve the editor page
-      handleStaticContent(request, FPSTR(_edit_htm), 200, FPSTR(CONTENT_TYPE_HTML), PAGE_edit, PAGE_edit_length);
-      return;
-    }
-
-    if (func == FPSTR(s_list) || legacyList) {
-      bool first = true;
-      AsyncResponseStream* response = request->beginResponseStream(FPSTR(CONTENT_TYPE_JSON));
-      response->addHeader(FPSTR(s_cache_control), FPSTR(s_no_store));
-      response->addHeader(FPSTR(s_expires), F("0"));
-      response->write('[');
-
-      File rootdir = WLED_FS.open("/", "r");
-      File rootfile = rootdir.openNextFile();
-      while (rootfile) {
-        String name = rootfile.name();
-        if (name.indexOf(FPSTR(s_wsec)) >= 0) {
-          rootfile = rootdir.openNextFile(); // skip wsec.json
-          continue;
-        }
-        if (!first) response->write(',');
-        first = false;
-        response->printf_P(PSTR("{\"name\":\"%s\",\"type\":\"file\",\"size\":%u}"), name.c_str(), rootfile.size());
-        rootfile = rootdir.openNextFile();
-      }
-      rootfile.close();
-      rootdir.close();
-      response->write(']');
-      request->send(response);
-      return;
-    }
-
-    String path = request->arg(FPSTR(s_path)); // remaining functions expect a path
-
-    if (path.length() == 0) {
-      request->send(400, FPSTR(CONTENT_TYPE_PLAIN), F("Missing path"));
-      return;
-    }
-
-    if (path.charAt(0) != '/') {
-      path = '/' + path; // prepend slash if missing
-    }
-
-    if (!WLED_FS.exists(path)) {
-      request->send(404, FPSTR(CONTENT_TYPE_PLAIN), FPSTR(s_not_found));
-      return;
-    }
-
-    if (path.indexOf(FPSTR(s_wsec)) >= 0) {
-      request->send(403, FPSTR(CONTENT_TYPE_PLAIN), FPSTR(s_accessdenied)); // skip wsec.json
-      return;
-    }
-
-    if (func == "edit") {
-      request->send(WLED_FS, path);
-      return;
-    }
-
-    if (func == "download") {
-      request->send(WLED_FS, path, String(), true);
-      return;
-    }
-
-    if (func == "delete") {
-      if (!WLED_FS.remove(path))
-        request->send(500, FPSTR(CONTENT_TYPE_PLAIN), F("Delete failed"));
-      else
-        request->send(200, FPSTR(CONTENT_TYPE_PLAIN), F("File deleted"));
-      updateFSInfo(); // refresh memory usage info
-      return;
-    }
-
-    // unrecognized func
-    request->send(400, FPSTR(CONTENT_TYPE_PLAIN), F("Invalid function"));
-  });
-}
 
 static bool captivePortal(AsyncWebServerRequest *request)
 {
@@ -383,6 +287,7 @@ class HttpRequestData : public RequestData {
       return *_text;
     }
     void endText() override { _request->send(_text); }
+    void sendFile(const String& path, bool download) override { _request->send(WLED_FS, path, String(), download); }
     AsyncWebServerRequest* http() override { return _request; }
   private:
     AsyncWebServerRequest* _request;
@@ -395,6 +300,8 @@ static void serveSettings(const StaticPage* page, RequestData& req);
 static void sendStaticPage(const StaticPage* page, RequestData& req) {
   req.send(*page);
 }
+
+static void serveEdit(const StaticPage* page, RequestData& req);
 
 static void serveIndex(const StaticPage* page, RequestData& req) {
   if (req.http() && captivePortal(req.http())) return;
@@ -417,6 +324,7 @@ static const Route routes[] PROGMEM = {
   { _iro_js,         sendStaticPage, { JS_iro,           JS_iro_length,           CONTENT_TYPE_JAVASCRIPT, 200, true, _iro_js } },
   { _style_css,      sendStaticPage, { PAGE_settingsCss, PAGE_settingsCss_length, CONTENT_TYPE_CSS, 200, true, _style_css } },
   { _favicon_ico,    sendStaticPage, { favicon,          favicon_length,          s_content_type_ico, 200, false, _favicon_ico } }, // not gzipped
+  { _edit,           serveEdit,      { PAGE_edit,        PAGE_edit_length,        CONTENT_TYPE_HTML, 200, true, _edit_htm } },
   { _cpal_htm,       sendStaticPage, { PAGE_cpal,        PAGE_cpal_length,        CONTENT_TYPE_HTML, 200, true, _cpal_htm } },
   { _liveview,       sendStaticPage, { PAGE_liveview,    PAGE_liveview_length,    CONTENT_TYPE_HTML } },
 #if defined(WLED_ENABLE_WEBSOCKETS) && !defined(WLED_DISABLE_2D)
@@ -553,7 +461,6 @@ void initServer()
                       size_t len, bool isFinal) {handleUpload(request, filename, index, data, len, isFinal);}
   );
 
-  createEditHandler(); // initialize "/edit" handler, access is protected by "correctPIN"
 
   static const char _update[] PROGMEM = "/update";
 #ifndef WLED_DISABLE_OTA
@@ -744,6 +651,71 @@ static void serveMessage(RequestData& req, uint16_t code, const String& headl, c
   page.replace(F("%MSG%"), messageText(headl, subl, optionT));
   req.beginText(code, CONTENT_TYPE_HTML).print(page);
   req.endText();
+}
+
+
+static void sendText(RequestData& req, int code, const __FlashStringHelper* text) {
+  req.beginText(code, CONTENT_TYPE_PLAIN).print(text);
+  req.endText();
+}
+
+// All files as JSON for the file editor, without the one that holds the passwords
+static void sendFileList(RequestData& req) {
+  Print& list = req.beginText(200, CONTENT_TYPE_JSON);
+  list.print('[');
+  bool first = true;
+  File rootdir = WLED_FS.open("/", "r");
+  for (File file = rootdir.openNextFile(); file; file = rootdir.openNextFile()) {
+    const String name = file.name();
+    if (name.indexOf(FPSTR(s_wsec)) >= 0) continue;
+    if (!first) list.print(',');
+    first = false;
+    list.print(F("{\"name\":\""));
+    list.print(name);
+    list.print(F("\",\"type\":\"file\",\"size\":"));
+    list.print((unsigned)file.size());
+    list.print('}');
+  }
+  rootdir.close();
+  list.print(']');
+  req.endText();
+}
+
+// Route handler: the file editor, and the functions it uses on the board's files (?func=list, edit, download, delete).
+// Uploads: see handleUpload()
+static void serveEdit(const StaticPage* page, RequestData& req) {
+  if (!correctPIN) {
+    serveMessage(req, 401, FPSTR(s_accessdenied), FPSTR(s_unlock_cfg), 254);
+    return;
+  }
+  const String func = req.arg(FPSTR(s_func));
+  if (func == FPSTR(s_list) || req.hasArg(FPSTR(s_list))) { // '?list=/' is the old form
+    sendFileList(req);
+    return;
+  }
+  if (func.length() == 0) {
+    req.send(*page);
+    return;
+  }
+
+  String path = req.arg(FPSTR(s_path)); // remaining functions expect a path
+  if (path.length() == 0) { sendText(req, 400, F("Missing path")); return; }
+  if (path.charAt(0) != '/') path = '/' + path; // prepend slash if missing
+  if (!WLED_FS.exists(path)) { sendText(req, 404, FPSTR(s_not_found)); return; }
+  if (path.indexOf(FPSTR(s_wsec)) >= 0) { sendText(req, 403, FPSTR(s_accessdenied)); return; } // holds the passwords
+
+  const bool download = func == F("download");
+  if (download || func == F("edit")) {
+    req.sendFile(path, download);
+    return;
+  }
+  if (func == F("delete")) {
+    const bool deleted = WLED_FS.remove(path);
+    updateFSInfo(); // refresh memory usage info
+    sendText(req, deleted ? 200 : 500, deleted ? F("File deleted") : F("Delete failed"));
+    return;
+  }
+  sendText(req, 400, F("Invalid function"));
 }
 
 
