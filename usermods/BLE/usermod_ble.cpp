@@ -6,15 +6,12 @@
 #include <NimBLEServer.h>
 #include <NimBLEService.h>
 #include <NimBLECharacteristic.h>
+#include <StreamString.h>
 
 // AI: below section - pairing type check and characteristic permissions (see usermod_ble.h "Security")
 // setup_ble.py applies MYNEWT_VAL_BLE_SM_LEGACY=0 to NimBLE and to this usermod unless BLE_ALLOW_LEGACY_PAIRING is set
 #if MYNEWT_VAL_BLE_SM_LEGACY && !defined(BLE_ALLOW_LEGACY_PAIRING)
   #error "BLE usermod: legacy pairing is compiled in but not allowed - setup_ble.py (library.json extraScript) did not run"
-#endif
-// The core's BLE support (getStaticPage(), web UI pages over Request) is only compiled with this flag
-#ifndef WLED_ENABLE_BLE
-  #error "BLE usermod: add -D WLED_ENABLE_BLE to the env's build_flags"
 #endif
 #if !MYNEWT_VAL_BLE_SM_LEGACY && defined(BLE_ALLOW_LEGACY_PAIRING)
   #warning "BLE usermod: BLE_ALLOW_LEGACY_PAIRING has no effect while MYNEWT_VAL_BLE_SM_LEGACY=0; remove that flag from build_flags"
@@ -271,35 +268,6 @@ void BLEUsermod::deinitBLE() {
 // AI: end
 
 // AI: below section - SI + Request characteristics (Task 15)
-namespace {
-  // Paths served on the Request characteristic, same JSON as the HTTP endpoints (serveJson(), wled00/json.cpp).
-  // Matched exactly, without the query; HTTP matches parts of the path.
-  enum Route : uint8_t { ROUTE_STATE, ROUTE_INFO, ROUTE_STATE_INFO, ROUTE_EFFECTS, ROUTE_FXDATA, ROUTE_PALX, ROUTE_PALETTES };
-  struct RouteEntry { const char* path; Route route; };
-  const RouteEntry ROUTES[] = {
-    { "/json/state",    ROUTE_STATE },
-    { "/json/info",     ROUTE_INFO },
-    { "/json/si",       ROUTE_STATE_INFO },  // {"state":…,"info":…}, what /ws sends
-    { "/json/effects",  ROUTE_EFFECTS },     // effect names
-    { "/json/fxdata",   ROUTE_FXDATA },      // effect parameters (the text after '@' in each effect's data)
-    { "/json/palx",     ROUTE_PALX },        // palette colors, one page at a time: ?page=<n>
-    { "/json/palettes", ROUTE_PALETTES },    // palette names, sent straight from flash
-  };
-
-  // Value of a number parameter in a query ("page=2&x=1"), or fallback when it isn't there
-  int queryInt(const std::string& query, const char* name, int fallback) {
-    size_t nameLen = strlen(name);
-    for (size_t pos = 0; pos < query.size(); ) {
-      size_t end = query.find('&', pos);
-      if (end == std::string::npos) end = query.size();
-      if (end - pos > nameLen && query[pos + nameLen] == '=' && query.compare(pos, nameLen, name) == 0)
-        return atoi(query.c_str() + pos + nameLen + 1);
-      pos = end + 1;
-    }
-    return fallback;
-  }
-}
-
 // NimBLE host task: queue the write for loop(); WLED's state and JSON buffer aren't thread-safe
 void BLEUsermod::onBleWrite(Channel ch, const uint8_t* data, size_t len, uint16_t connHandle) {
   std::lock_guard<std::mutex> lock(inboxMutex);
@@ -373,7 +341,75 @@ void BLEUsermod::handleSiWrite(const std::string& patch) {
   if (verbose) siRequested = true;  // a change without "v" is pushed like any other change
 }
 
-// Request line: "<METHOD> <path>[ <etag>]" (the ETag is reserved for file requests, Task 16)
+// RequestData for a request over BLE, so that it's answered from the same route table as HTTP
+class BLEUsermod::BleRequestData : public RequestData {
+  public:
+    BleRequestData(BLEUsermod& ble, const std::string& path, const std::string& query, const std::string& etag)
+      : _ble(ble), _path(path.c_str()), _query('&' + query + '&'), _etag(etag) {}
+    const String& path() const override { return _path; }
+    bool hasArg(const __FlashStringHelper* name) const override {
+      std::string arg = std::string("&") + reinterpret_cast<const char*>(name);  // flash is memory-mapped on ESP32
+      return _query.find(arg + '=') != std::string::npos || _query.find(arg + '&') != std::string::npos;
+    }
+    String arg(const __FlashStringHelper* name) const override {  // not URL-decoded
+      std::string key = std::string("&") + reinterpret_cast<const char*>(name) + '=';
+      size_t start = _query.find(key);
+      if (start == std::string::npos) return String();
+      start += key.size();
+      return String(_query.substr(start, _query.find('&', start) - start).c_str());
+    }
+    void send(const StaticPage& page) override {  // TODO: use page.file if it was uploaded (files over BLE: Task 16)
+      _ble.sendStaticPage(page, _etag);
+    }
+    Print& beginText(int code, const char* type) override {
+      _textCode = code;
+      _text.print("Content-Type: ");
+      _text.print(FPSTR(type));
+      _text.print("\n\n");
+      return _text;
+    }
+    void endText() override {
+      _ble.startMessage(CH_REQUEST, _textCode, std::vector<uint8_t>(_text.begin(), _text.end()), true);
+    }
+  private:
+    BLEUsermod& _ble;
+    String _path;
+    std::string _query;
+    const std::string& _etag;
+    StreamString _text;  // header lines and generated text
+    uint16_t _textCode = 0;
+};
+
+// POST /json/cfg, so far only to enter the settings PIN: {"pin":"1234","sv":false}, as the PIN page sends it.
+// Same order as over HTTP: the PIN is checked first (with its wait between attempts), settings only after that.
+// TODO: apply settings too, once a request can be longer than one write.
+uint16_t BLEUsermod::postConfig(const std::string& json, std::vector<uint8_t>& out) {
+  if (!requestJSONBufferLock(USERMOD_ID_BLE)) return ble_proto::STATUS_BUSY;
+  uint16_t status = ble_proto::STATUS_OK;
+  DeserializationError error = deserializeJson(*pDoc, json.data(), json.size());
+  JsonObject root = pDoc->as<JsonObject>();
+  if (error || root.isNull()) {
+    status = ble_proto::STATUS_BAD_REQUEST;
+  } else {
+    if (root.containsKey("pin")) checkSettingsPIN(root["pin"].as<const char*>());
+    if (!correctPIN && strlen(settingsPIN) > 0) {
+      status = ble_proto::STATUS_UNAUTHORIZED;
+    } else {
+      for (JsonPair setting : root) {
+        if (setting.key() != "pin" && setting.key() != "sv") status = ble_proto::STATUS_NOT_IMPLEMENTED;
+      }
+    }
+  }
+  releaseJSONBufferLock();
+  if (status == ble_proto::STATUS_OK) {
+    static const char success[] = "{\"success\":true}";
+    out.assign(success, success + strlen(success));
+  }
+  return status;
+}
+
+// Request line: "<METHOD> <path>[ <etag>]" (etag: of the copy the phone has, only used for web UI pages).
+// A POST's body follows on the next line.
 void BLEUsermod::handleRequest(const std::string& request) {
   if (!subscribed[CH_REQUEST]) {
     DEBUG_PRINTLN(F("BLE: request ignored - phone isn't subscribed to Request"));
@@ -391,14 +427,20 @@ void BLEUsermod::handleRequest(const std::string& request) {
       size_t etagEnd = request.find_first_of(" \r\n", pathEnd + 1);
       etag = request.substr(pathEnd + 1, etagEnd == std::string::npos ? std::string::npos : etagEnd - pathEnd - 1);
     }
-    StaticPage page;
-    if (!path.empty() && path[0] == '/' && getStaticPage(path.c_str(), page)) {  // compiled-in web UI page (Task 16)
-      if (method == "GET") {
-        sendStaticPage(page, etag == page.etag);
-        return;
-      }
+    std::string query;
+    size_t q = path.find('?');
+    if (q != std::string::npos) {
+      query = path.substr(q + 1);
+      path.resize(q);
+    }
+    if (path.empty() || path[0] != '/') {
+      status = ble_proto::STATUS_BAD_REQUEST;
+    } else if (method == "POST" && path == "/json/cfg") {
+      size_t lineEnd = request.find('\n');
+      status = postConfig(lineEnd == std::string::npos ? std::string() : request.substr(lineEnd + 1), body);
+    } else if (method != "GET") {
       status = ble_proto::STATUS_METHOD_NOT_ALLOWED;
-    } else if (path == "/skin.css" && method == "GET") {
+    } else if (path == "/skin.css") {
       // As HTTP without an uploaded skin: 200 and empty CSS, because the page's start-up fails on a 404
       // (loadSkinCSS() in index.js rejects on error). An uploaded skin isn't read yet (files over BLE: Task 16).
       // TODO: rather make loadSkinCSS() accept a missing skin, and answer 404 here (upstream web UI change).
@@ -407,21 +449,19 @@ void BLEUsermod::handleRequest(const std::string& request) {
       meta += "\n\n";
       startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(meta.begin(), meta.end()), true);
       return;
-    } else if (!path.empty() && path[0] == '/') {
-      size_t q = path.find('?');
-      std::string query = (q == std::string::npos) ? std::string() : path.substr(q + 1);
-      if (q != std::string::npos) path.resize(q);
-      status = ble_proto::STATUS_NOT_FOUND;
-      for (const RouteEntry& r : ROUTES) {
-        if (path != r.path) continue;
-        if (method != "GET") status = ble_proto::STATUS_METHOD_NOT_ALLOWED;
-        else if (r.route == ROUTE_PALETTES) {  // constant JSON in flash, as HTTP sends it: no copy in RAM
+    } else {
+      BleRequestData req(*this, path, query, etag);
+      if (path == "/json" || path.compare(0, 6, "/json/") == 0) {  // same answers as over HTTP: serveJson(), wled00/json.cpp
+        const JsonTarget target = getJsonTarget(req.path());
+        if (target == JsonTarget::PaletteNames) {  // constant JSON in flash, as HTTP sends it: no copy in RAM
           startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::vector<uint8_t>(), false,
                        reinterpret_cast<const uint8_t*>(JSON_palette_names), strlen_P(JSON_palette_names));
           return;
         }
-        else status = buildJson(r.route, body, queryInt(query, "page", 0));
-        break;
+        status = buildJson(target, req, body);
+      } else {  // the routes shared with HTTP: web UI pages
+        if (handleRoute(req)) return;
+        status = ble_proto::STATUS_NOT_FOUND;
       }
     }
   }
@@ -430,10 +470,16 @@ void BLEUsermod::handleRequest(const std::string& request) {
 
 // Compiled-in page: header lines, then the bytes straight from flash (no copy in RAM). 304 with only the ETag line
 // when the phone already has this version. The ETag is the one HTTP sends, so the app can share one cache for both.
-void BLEUsermod::sendStaticPage(const StaticPage& page, bool notModified) {
-  std::string meta = "ETag: ";
-  meta += page.etag;
-  meta += '\n';
+// As over HTTP, only a 200 has an ETag: the PIN page (401) must not be cached in place of the page that was asked for.
+void BLEUsermod::sendStaticPage(const StaticPage& page, const std::string& knownEtag) {
+  std::string meta;
+  bool notModified = false;
+  if (page.code == ble_proto::STATUS_OK) {
+    char etag[32];
+    generateEtag(etag, 0);
+    notModified = (knownEtag == etag);
+    meta = std::string("ETag: ") + etag + '\n';
+  }
   if (!notModified) {
     meta += "Content-Type: ";
     meta += page.type;  // PROGMEM, but flash is memory-mapped on ESP32
@@ -443,23 +489,16 @@ void BLEUsermod::sendStaticPage(const StaticPage& page, bool notModified) {
   meta += '\n';
   std::vector<uint8_t> body(meta.begin(), meta.end());
   if (notModified) startMessage(CH_REQUEST, ble_proto::STATUS_NOT_MODIFIED, std::move(body), true);
-  else startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(body), true, page.data, page.len);
+  else startMessage(CH_REQUEST, page.code, std::move(body), true, page.data, page.len);
 }
 
-// page: only for ROUTE_PALX
-uint16_t BLEUsermod::buildJson(uint8_t route, std::vector<uint8_t>& out, int page) {
+// The JSON answer to GET /json... (req: for its parameters), copied to out
+uint16_t BLEUsermod::buildJson(JsonTarget target, const RequestData& req, std::vector<uint8_t>& out) {
+  if (target == JsonTarget::Unknown || target == JsonTarget::Live) return ble_proto::STATUS_NOT_IMPLEMENTED;  // unknown: as HTTP
   if (!requestJSONBufferLock(USERMOD_ID_BLE)) return ble_proto::STATUS_BUSY;
-  switch (route) {
-    case ROUTE_STATE:   serializeState(pDoc->to<JsonObject>()); break;
-    case ROUTE_INFO:    serializeInfo(pDoc->to<JsonObject>());  break;
-    case ROUTE_EFFECTS: serializeModeNames(pDoc->to<JsonArray>()); break;
-    case ROUTE_PALX:    serializePalettes(pDoc->to<JsonObject>(), page); break;
-    case ROUTE_FXDATA:  serializeModeData(pDoc->to<JsonArray>()); break;
-    default:
-      serializeState(pDoc->createNestedObject("state"));
-      serializeInfo(pDoc->createNestedObject("info"));
-      break;
-  }
+  if      (target == JsonTarget::ModeData) serializeModeData(pDoc->to<JsonArray>());
+  else if (target == JsonTarget::Effects)  serializeJsonTarget(target, req, pDoc->to<JsonArray>());
+  else                                     serializeJsonTarget(target, req, pDoc->to<JsonObject>());
   size_t len = measureJson(*pDoc);
   out.resize(len + 1);  // serializeJson() also writes a terminating NUL
   serializeJson(*pDoc, reinterpret_cast<char*>(out.data()), out.size());
@@ -500,7 +539,9 @@ void BLEUsermod::queueSiPush() {
     siErrorStatus = 0;
   } else if (siRequested || siDirty) {
     std::vector<uint8_t> body;
-    if (buildJson(ROUTE_STATE_INFO, body) != ble_proto::STATUS_OK) return;  // {"state","info"} as /ws sends; JSON buffer busy: try again next loop
+    static const std::string none;
+    BleRequestData req(*this, "/json/si", none, none);
+    if (buildJson(JsonTarget::StateInfo, req, body) != ble_proto::STATUS_OK) return;  // {"state","info"} as /ws sends; JSON buffer busy: try again next loop
     startMessage(CH_SI, ble_proto::STATUS_OK, std::move(body));
     siRequested = false;
     siDirty = false;

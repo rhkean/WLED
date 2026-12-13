@@ -17,7 +17,6 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 1. This usermod is included in custom builds with the `BLE` identifier
 2. Add `BLE` to `custom_usermods` in platformio.ini or platformio_override.ini
-   and `-D WLED_ENABLE_BLE` to the env's `build_flags` (enables the core's BLE support: web UI pages over Request; the build stops with an error without it)
 3. Build and flash to your ESP32-S3 (or ESP32 with sufficient space)
 
 ### Initial Pairing
@@ -70,7 +69,7 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 - Errors: status 400 (invalid JSON) or 503 (busy; send again).
 
 ### Request
-- **Write** one request line (max 512 bytes): `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET / 1796845043-00-0000`.
+- **Write** one request line (max 512 bytes): `<METHOD> <path>[ <etag>]`, e.g. `GET /json/info` or `GET / 1796845043-00-0000`. A `POST` has its body on the next line, in the same write.
 - **Notify** the answer as one message.
 
 | Path | Answer |
@@ -82,11 +81,14 @@ Works like WLED's `/ws`: pushes carry `{"state":…,"info":…}`, the same as `G
 | `/json/fxdata` | Same as HTTP `GET /json/fxdata` (effect parameters) |
 | `/json/palx?page=<n>` | Same as HTTP `GET /json/palx?page=<n>` (palette colors, one page at a time) |
 | `/json/palettes` | Same as HTTP `GET /json/palettes` (palette names) |
+| `/json/cfg`, `/json/net`, `/json/pins` and the other `/json` paths | Same as over HTTP, except `/json/live` (501) |
 | `/skin.css` | Empty CSS, as HTTP sends when no skin is uploaded (an uploaded skin isn't read over BLE yet) |
-| `/` | The web UI page (gzip), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. Unlike HTTP, always the UI: no welcome page on a new device, and an `/index.htm` uploaded to the board isn't used |
-| `/iro.js` | The color wheel script the page loads separately (gzip, header lines and ETag as for `/`) |
+| `/` | The web UI page (gzip), or the welcome page on a new device as over HTTP (`/?sliders` skips it), with header lines (see below). With the ETag of the copy the phone has: 304 and no content if it's still current. Unlike HTTP, an `/index.htm` uploaded to the board isn't used |
+| `/common.js`, `/iro.js`, `/style.css`, `/cpal.htm` and the other compiled-in web UI files | As over HTTP, with header lines and ETag as for `/`. A version uploaded to the board isn't used yet |
+| `/settings`, `/settings/<page>` | The settings pages, as over HTTP: the PIN page with status 401 and no ETag while the settings are locked. They load their values from `/json/cfg`, but can't save them over BLE yet |
+| `POST /json/cfg` | Only to enter the settings PIN: `{"pin":"1234","sv":false}`. `{"success":true}`, or 401 if it's wrong or sent less than 3 seconds after the last attempt. Settings are refused with 501 |
 
-Errors: 404 (unknown path), 405 (method other than `GET`), 400 (malformed line), 503 (busy). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
+Errors: 404 (unknown path), 501 (unknown `/json` path), 405 (method other than `GET`, except `POST /json/cfg`), 400 (malformed line), 503 (busy). One request at a time: a new request cancels an answer still being sent. Subscribe to Request before writing to it.
 
 ### Message framing
 Every answer or push is one message, sent as one or more notifications (chunks). A notification is at most 244 bytes, or MTU − 3 if the MTU is smaller (longer ones are truncated, and some phones and computers lose large ones), so the board splits it:

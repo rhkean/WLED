@@ -34,8 +34,10 @@ namespace ble_proto {
   constexpr uint16_t STATUS_OK                 = 200;
   constexpr uint16_t STATUS_NOT_MODIFIED       = 304;  // file request with the current ETag: header lines only, no content
   constexpr uint16_t STATUS_BAD_REQUEST        = 400;  // unparseable request line or SI JSON
+  constexpr uint16_t STATUS_UNAUTHORIZED       = 401;  // settings PIN missing, wrong, or sent too soon after the last attempt
   constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
-  constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // known path, method other than GET
+  constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // method the path doesn't take
+  constexpr uint16_t STATUS_NOT_IMPLEMENTED    = 501;  // unknown /json path, or settings in POST /json/cfg (only the PIN is accepted)
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too many queued writes; retry
 }
 // AI: end

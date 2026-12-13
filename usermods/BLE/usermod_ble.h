@@ -148,10 +148,12 @@ class BLEUsermod : public Usermod {
     void handleSiWrite(const std::string& patch);
     void handleRequest(const std::string& request);
     void queueSiPush();
-    uint16_t buildJson(uint8_t route, std::vector<uint8_t>& out, int page = 0);
+    uint16_t buildJson(JsonTarget target, const RequestData& req, std::vector<uint8_t>& out);
     static void serializeModeData(JsonArray arr);
+    uint16_t postConfig(const std::string& json, std::vector<uint8_t>& out);
     void startMessage(Channel ch, uint16_t status, std::vector<uint8_t>&& body, bool meta = false, const uint8_t* ext = nullptr, size_t extLen = 0);
-    void sendStaticPage(const StaticPage& page, bool notModified);  // Task 16
+    class BleRequestData;
+    void sendStaticPage(const StaticPage& page, const std::string& knownEtag);  // Task 16
     void sendChunks();
     bool sendNextChunk(Channel ch, uint16_t handle, size_t maxChunk);
     void resetLink();
