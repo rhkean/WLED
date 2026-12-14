@@ -23,14 +23,14 @@
 	// usermods' own script (appendConfigData() in /settings/s.js?p=8), then the pin lists for the pin dropdowns
 	function S() {
 		getLoc();
-		lJ(o => {
-			jF(o);
-			umCfg = o.um;
-			urows = "";
+		lJ(json => {
+			jF(json);
+			umCfg = json.um;
+			urows="";
 			if (isO(umCfg)) {
-				for (const [k,v] of Object.entries(umCfg)) {
+				for (const [k,o] of Object.entries(umCfg)) {
 					urows += `<div class="sec"><h3>${esc(k)}</h3>`;
-					addField(k,'unknown',v);
+					addField(k,'unknown',o);
 					urows += `</div>`;
 				}
 			}
