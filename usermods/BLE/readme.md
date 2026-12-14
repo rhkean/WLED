@@ -43,9 +43,13 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 ## Configuration
 
-Settings available in WLED web UI under "BLE" section (future versions):
+In the web UI under Settings → Usermods, section "Bluetooth":
 
-- `enabled` — Enable/disable BLE (default: true; turn it off in Settings → Usermods)
+- `enabled` — Enable/disable BLE (default: true). WLED restarts when it changes.
+- `wifi-off` — Switch WiFi off while BLE is enabled (default: false), including the access point. Only takes effect once a phone is paired. Everything that needs a network stops working: the web UI over WiFi, sync, MQTT, NTP and so on. Removing the board on the phone doesn't bring WiFi back, as the board still has the phone stored. To get back in, double-click button 0 and pair again, or hold button 0 for 6 seconds: the WLED access point opens until the next restart. Don't hold it for more than 10 seconds: that resets all settings.
+
+Possible later:
+
 - `bleName` — Advertised device name (future)
 - `txPower` — BLE transmit power in dBm (future)
 
@@ -131,7 +135,7 @@ The board also sends its state to every phone nearby, without a connection or pa
 
 | Byte | Content |
 |---|---|
-| 0 | Flags: `0x01` the light is on, `0x02` a phone is connected, so no other one can connect now |
+| 0 | Flags: `0x01` the light is on, `0x02` a phone is connected, so no other one can connect now, `0x04` the board is connected to a network |
 | 1 | Brightness (when off: the one it had before) |
 | 2-4 | First color of the main segment: red, green, blue |
 | 5-10 | MAC address, the same as `mac` in `/json/info` |
@@ -172,7 +176,7 @@ How it works: legacy pairing is compiled out of NimBLE with `MYNEWT_VAL_BLE_SM_L
 - **Authorized users:** BLE pairing is out-of-band; assumes secure pairing process
 - **Bonded device:** Device must have been paired before; no anonymous connections
 - **Encryption:** All traffic of a connection encrypted (AES-128 by default in NimBLE)
-- **Broadcast:** On/off, brightness, one color and the MAC address are sent unencrypted and can be read by anyone nearby (see [Broadcast](#broadcast))
+- **Broadcast:** On/off, brightness, one color, whether the board is connected to a network and the MAC address are sent unencrypted and can be read by anyone nearby (see [Broadcast](#broadcast))
 - **Authentication:** BLE pairing provides mutual authentication
 
 ### Limitations

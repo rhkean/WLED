@@ -58,6 +58,7 @@ namespace ble_proto {
   // /json/info reports. More bytes may follow later.
   constexpr uint8_t BROADCAST_ON    = 0x01;  // the light is on; when off, the brightness is the one it had before
   constexpr uint8_t BROADCAST_BUSY  = 0x02;  // a phone is connected: no other one can connect now
+  constexpr uint8_t BROADCAST_WIFI  = 0x04;  // the board is connected to a network: a phone on the same one can reach it there
   constexpr size_t  BROADCAST_LEN   = 11;
   constexpr char    SHORT_NAME[]    = "WLED";  // the full name "WLED_<last 6 digits of the MAC>" is too long to advertise
 }

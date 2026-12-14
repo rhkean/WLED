@@ -957,7 +957,7 @@ void WLED::initInterfaces()
 void WLED::handleConnection()
 {
   #ifdef WLED_ENABLE_BLE
-  if (Update.isRunning() && WiFi.getMode() == WIFI_OFF) return; // an update over BLE has switched WiFi off, it's much faster without
+  if (wifiOff) return;
   #endif
   static bool scanDone = true;
   static byte stacO = 0;

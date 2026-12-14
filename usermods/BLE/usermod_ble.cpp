@@ -31,8 +31,9 @@ extern "C" void ble_gatts_set_clt_cfg_perm_flags(uint8_t flags);
 // AI: end
 
 // String constants (saved in PROGMEM to reduce RAM usage)
-const char BLEUsermod::_name[] PROGMEM = "BLE";
+const char BLEUsermod::_name[] PROGMEM = "Bluetooth";
 const char BLEUsermod::_enabled[] PROGMEM = "enabled";
+const char BLEUsermod::_noWifi[] PROGMEM = "wifi-off";
 
 // ============================================================================
 // WLED Usermod Interface Implementation
@@ -43,6 +44,7 @@ const char BLEUsermod::_enabled[] PROGMEM = "enabled";
  * Initialize BLE server, service, and characteristics
  */
 void BLEUsermod::setup() {
+  initDone = true;
   if (!enabled) {
     DEBUG_PRINTLN(F("BLE Usermod: disabled in config, skipping initialization"));
     return;
@@ -50,7 +52,7 @@ void BLEUsermod::setup() {
 
   DEBUG_PRINTLN(F("BLE Usermod: initializing NimBLE server"));
   initBLE();
-  initDone = true;
+  wifiOff = wantsWifiOff();  // don't connect first
   DEBUG_PRINTLN(F("BLE Usermod: initialization complete"));
 }
 
@@ -60,7 +62,7 @@ void BLEUsermod::setup() {
  */
 void BLEUsermod::loop() {
   // If disabled or initialization failed, exit early
-  if (!enabled || !initDone) return;
+  if (!enabled || pServer == nullptr) return;
 
   // Don't block the main loop - keep this quick
   if (strip.isUpdating()) return;
@@ -73,6 +75,8 @@ void BLEUsermod::loop() {
 
   // Drop connections that never encrypted with a bond
   enforceBondedOnly();
+
+  updateWifi();
 
   // AI: below section - SI + Request characteristics (Task 15)
   const bool isConnected = static_cast<NimBLEServer*>(pServer)->getConnectedCount() > 0;
@@ -107,6 +111,7 @@ void BLEUsermod::connected() {
 void BLEUsermod::addToConfig(JsonObject& root) {
   JsonObject top = root.createNestedObject(FPSTR(_name));
   top[FPSTR(_enabled)] = enabled;
+  top[FPSTR(_noWifi)] = noWifi;
 
   // Add more config options as needed (e.g., BLE name, TX power, etc.)
   // top["bleName"] = "WLED-BLE";
@@ -124,7 +129,10 @@ bool BLEUsermod::readFromConfig(JsonObject& root) {
     return false;
   }
 
+  const bool wasEnabled = enabled;
   enabled = top[FPSTR(_enabled)] | enabled;
+  noWifi = top[FPSTR(_noWifi)] | noWifi;
+  if (initDone && enabled != wasEnabled) doReboot = true;  // BLE is only started in setup()
 
   // Load additional config options if present
   // String bleName = top["bleName"] | "WLED-BLE";
@@ -170,11 +178,9 @@ void BLEUsermod::addToJsonInfo(JsonObject& root) {
  * Buffer size is limited, so keep it concise
  */
 void BLEUsermod::appendConfigData() {
-  // This generates HTML for the settings page
-  // Kept minimal since buffer size is limited
-  oappend(SET_F("DD(\"BLE\",\"enabled\","));
-  oappend(enabled ? "1" : "0");
-  oappend(SET_F(");"));
+  // Text after the checkboxes
+  oappend(F("addInfo('Bluetooth:enabled',1,'<br><i class=\"warn\">device will reboot after saving if this is changed</i>');"));
+  oappend(F("addInfo('Bluetooth:wifi-off',1,'while Bluetooth is enabled<br><i class=\"warn\">Will not take effect until device is paired. If the phone loses the pairing, WiFi stays off: double-click button 0 to pair again, or hold it for 6 seconds to reenable the AP and connect over WiFi. Holding it for more than 10 seconds resets all settings!</i>');"));
 }
 
 // ============================================================================
@@ -291,8 +297,11 @@ void BLEUsermod::updateBroadcast(bool isBusy) {
   if (now - lastBroadcastCheck < BROADCAST_INTERVAL_MS) return;
   lastBroadcastCheck = now;
 
+  // Already "no" one check before the WebSockets close (updateWifi()): the app then goes to BLE instead of reconnecting
+  const bool hasWifi = WLEDNetwork.isConnected() && wifiOffChecks < WIFI_OFF_DELAY - 1;
   const uint32_t color = strip.getMainSegment().colors[0];
-  const uint8_t flags = (bri > 0 ? BROADCAST_ON : 0) | (isBusy ? BROADCAST_BUSY : 0);
+  const uint8_t flags = (bri > 0 ? BROADCAST_ON : 0) | (isBusy ? BROADCAST_BUSY : 0) | (hasWifi ? BROADCAST_WIFI : 0);
+  if ((flags ^ broadcast[0]) & BROADCAST_WIFI) siDirty = true;  // a connected phone gets the new IP address (or none) with the info
   uint8_t data[BROADCAST_LEN] = { flags, briLast, R(color), G(color), B(color) };  // same on/bri as /json/state
   for (int i = 0; i < 6; i++) data[5 + i] = macAddress >> (8 * (5 - i));
 
@@ -647,13 +656,49 @@ void BLEUsermod::sendLiveLeds(BleRequestData& req) {
   startMessage(CH_REQUEST, ble_proto::STATUS_OK, std::move(answer));
 }
 
-// WLED leaves WiFi off while the update is running (WLED::handleConnection()), then restarts
+// WLED leaves WiFi off as long as wifiOff is set (WLED::handleConnection())
 static void switchWifiOff() {
+  wifiOff = true;
+  #ifndef WLED_DISABLE_ESPNOW
+  if (statusESPNow == ESP_NOW_STATE_ON) {
+    wled::espNow.stop();
+    statusESPNow = ESP_NOW_STATE_UNINIT;
+  }
+  #endif
   MDNS.end();  // first, as in WLED::initConnection(): it would use the closed connection
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   apActive = false;
   interfacesInited = false;
+}
+
+// Not before a phone is paired: the board couldn't be reached at all
+bool BLEUsermod::wantsWifiOff() {
+  return noWifi && pServer != nullptr && NimBLEDevice::getNumBonds() > 0 && !WLEDNetwork.isEthernet();
+}
+
+// Switches WiFi off or back on when the setting or the paired phones have changed
+void BLEUsermod::updateWifi() {
+  const uint32_t now = millis();
+  if (update || doReboot || now - lastWifiCheck < WIFI_CHECK_INTERVAL_MS) return;  // an update has its own rules
+  lastWifiCheck = now;
+  if (!wantsWifiOff()) {
+    wifiOffChecks = 0;
+    if (wifiOff) {
+      wifiOff = false;
+      forceReconnect = true;
+    }
+  } else if (!wifiOff) {
+    if (++wifiOffChecks > WIFI_OFF_DELAY) {
+      switchWifiOff();
+      siDirty = true;  // a connected phone learns that there is no IP address any more
+    }
+    #ifdef WLED_ENABLE_WEBSOCKETS
+    else if (wifiOffChecks == WIFI_OFF_DELAY) ws.closeAll(1012);  // as before a restart: otherwise the app takes up to a minute to notice
+    #endif
+  } else if (!apActive && WiFi.getMode() != WIFI_OFF && WiFi.scanComplete() != WIFI_SCAN_RUNNING) {
+    WiFi.mode(WIFI_OFF);  // switched on by a search for networks (at startup, or from the WiFi settings page)
+  }
 }
 
 void BLEUsermod::answerText(uint16_t status, const String& text) {
@@ -1075,7 +1120,7 @@ void BLEUsermod::enforceBondedOnly() {
  * the second starting within 350 ms of the first release.
  */
 bool BLEUsermod::handleButton(uint8_t b) {
-  if (!enabled || !initDone || b != 0) return false;
+  if (!enabled || pServer == nullptr || b != 0) return false;
   uint8_t type = buttons[0].type;
   if (type != BTN_TYPE_PUSH && type != BTN_TYPE_PUSH_ACT_HIGH && type != BTN_TYPE_TOUCH) return false;  // momentary buttons only
 

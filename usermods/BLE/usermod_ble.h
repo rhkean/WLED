@@ -155,6 +155,13 @@ class BLEUsermod : public Usermod {
     uint32_t lastBroadcastCheck = 0;
     uint64_t macAddress = 0;                           // escapedMac as a number
 
+    // WiFi is switched off while BLE is on, see updateWifi()
+    bool noWifi = false;
+    static const uint32_t WIFI_CHECK_INTERVAL_MS = 1000;
+    static const uint8_t WIFI_OFF_DELAY = 3;           // in checks: the answer to the saved settings is sent first
+    uint32_t lastWifiCheck = 0;
+    uint8_t wifiOffChecks = 0;
+
     // SI pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
     unsigned long seenInterfaceUpdate = 0;
     bool siDirty = false;              // changed since the last push
@@ -163,12 +170,15 @@ class BLEUsermod : public Usermod {
     // String constants for config
     static const char _name[];
     static const char _enabled[];
+    static const char _noWifi[];
 
     // Private methods
     void initBLE();
     void deinitBLE();
     // AI: below section - SI + Request characteristics (Task 15)
     void updateBroadcast(bool isBusy);
+    bool wantsWifiOff();
+    void updateWifi();
     void processInbox();
     void receiveRequest(const uint8_t* data, size_t len);
     void handleRequest(std::string& request);

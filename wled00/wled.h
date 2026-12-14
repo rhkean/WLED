@@ -576,6 +576,9 @@ WLED_GLOBAL uint16_t userVar0 _INIT(0), userVar1 _INIT(0); //available for use i
 WLED_GLOBAL bool apActive _INIT(false);
 // apClients is private to network.cpp - see there.
 WLED_GLOBAL bool forceReconnect _INIT(false);
+#ifdef WLED_ENABLE_BLE
+WLED_GLOBAL bool wifiOff _INIT(false);               // the BLE usermod has switched WiFi off
+#endif
 WLED_GLOBAL unsigned long lastReconnectAttempt _INIT(0);
 WLED_GLOBAL bool interfacesInited _INIT(false);
 WLED_GLOBAL bool wasConnected _INIT(false);
