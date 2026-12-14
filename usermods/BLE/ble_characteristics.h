@@ -44,6 +44,7 @@ namespace ble_proto {
   constexpr uint16_t STATUS_NOT_MODIFIED       = 304;  // file request with the current ETag: header lines only, no content
   constexpr uint16_t STATUS_BAD_REQUEST        = 400;  // unparseable request line or JSON
   constexpr uint16_t STATUS_UNAUTHORIZED       = 401;  // settings PIN missing, wrong, or sent too soon after the last attempt
+  constexpr uint16_t STATUS_FORBIDDEN          = 403;  // upload of the file that holds the passwords
   constexpr uint16_t STATUS_NOT_FOUND          = 404;  // unknown path
   constexpr uint16_t STATUS_METHOD_NOT_ALLOWED = 405;  // method the path doesn't take
   constexpr uint16_t STATUS_PAYLOAD_TOO_LARGE  = 413;  // request longer than MAX_REQUEST_LEN, or upload that doesn't fit in memory

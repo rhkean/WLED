@@ -562,7 +562,12 @@ void BLEUsermod::receiveUpload(BleRequestData& req) {
     status = ble_proto::STATUS_UNAUTHORIZED;
     text = F("Please unlock settings using PIN code!");
   }
-  if (correctPIN && name.length() > 0 && req.body) {
+  const bool secrets = name.indexOf(F("wsec.json")) >= 0;  // never overwrite passwords and OTA lock
+  if (secrets) {
+    status = ble_proto::STATUS_FORBIDDEN;
+    text = F("Access Denied");
+  }
+  if (correctPIN && !secrets && name.length() > 0 && req.body) {
     strip.waitForBus();  // accessing FS can cause output glitches on single core MCUs
     File file = openUpload(name);
     const bool complete = file && file.write(reinterpret_cast<const uint8_t*>(req.body), req.bodyLen) == req.bodyLen;
