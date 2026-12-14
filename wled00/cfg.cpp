@@ -113,6 +113,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
   // OTA-protected settings (ota.lock, lock-wifi, aota, same-subnet) can only be changed while OTA is unlocked or with the correct
   // OTA password (ota.psk). A runtime update that tries to change them without it is rejected as a whole, so nothing is applied
   // (same as the /settings/sec form). Checked first, before any other setting is read.
+  // With ota.lock-wifi on, this also applies to everything on the WiFi settings page.
   JsonObject ota = doc["ota"];
   const char* pwd = ota["psk"]; //normally not present due to security
   bool pwdCorrect = !otaLock; //always allow access if ota not locked
@@ -130,7 +131,9 @@ bool deserializeConfig(JsonObject doc, bool fromFS, bool *denied) {
   const bool factory = !fromFS && (doc[F("rst")] | false);
   if (!fromFS && !pwdCorrect) {
     auto changes = [](JsonVariant v, bool cur) { return v.is<bool>() && v.as<bool>() != cur; }; // same types CJSON accepts
-    if (factory || changes(ota[F("lock")], otaLock) || changes(ota[F("lock-wifi")], wifiLock) ||
+    const bool hasWifiSettings = doc.containsKey("nw") || doc.containsKey("ap") || doc.containsKey(F("wifi")) || doc.containsKey(F("eth")) ||
+                                 !doc["id"][F("mdns")].isNull();
+    if (factory || (wifiLock && hasWifiSettings) || changes(ota[F("lock")], otaLock) || changes(ota[F("lock-wifi")], wifiLock) ||
         #ifdef WLED_ENABLE_AOTA
         changes(ota[F("aota")], aOtaEnabled) ||
         #endif
