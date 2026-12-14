@@ -111,6 +111,9 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   }
 
   pos = req.indexOf(F("PS=")); //saves current in preset
+  #ifdef WLED_ENABLE_PRESET_CSRF_BLOCK
+  if (pos > 0 && request && !isTrustedSource(request, request->method() == HTTP_GET)) pos = -1; // cross-site preset save blocked
+  #endif
   if (pos > 0) savePreset(getNumVal(req, pos));
 
   pos = req.indexOf(F("P1=")); //sets first preset for cycle
