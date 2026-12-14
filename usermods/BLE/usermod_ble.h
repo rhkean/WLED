@@ -153,6 +153,7 @@ class BLEUsermod : public Usermod {
     static const uint32_t BROADCAST_INTERVAL_MS = 250;
     uint8_t broadcast[ble_proto::BROADCAST_LEN] = {};  // what is being sent
     uint32_t lastBroadcastCheck = 0;
+    uint64_t macAddress = 0;                           // escapedMac as a number
 
     // SI pushes: whenever WLED pushes to /ws (it updates lastInterfaceUpdate, at most once a second)
     unsigned long seenInterfaceUpdate = 0;

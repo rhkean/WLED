@@ -134,8 +134,9 @@ The board also sends its state to every phone nearby, without a connection or pa
 | 0 | Flags: `0x01` the light is on, `0x02` a phone is connected, so no other one can connect now |
 | 1 | Brightness (when off: the one it had before) |
 | 2-4 | First color of the main segment: red, green, blue |
+| 5-10 | MAC address, the same as `mac` in `/json/info` |
 
-More bytes may follow in later versions. While a phone is connected, the board is still visible, but refuses connections.
+More bytes may follow in later versions. The board advertises the short name `WLED`; its full name, `WLED_` and the last 6 digits of the MAC address, can be read once connected. While a phone is connected, the board is still visible, but refuses connections.
 
 ## Build Flags
 
@@ -171,7 +172,7 @@ How it works: legacy pairing is compiled out of NimBLE with `MYNEWT_VAL_BLE_SM_L
 - **Authorized users:** BLE pairing is out-of-band; assumes secure pairing process
 - **Bonded device:** Device must have been paired before; no anonymous connections
 - **Encryption:** All traffic of a connection encrypted (AES-128 by default in NimBLE)
-- **Broadcast:** On/off, brightness and one color are sent unencrypted and can be read by anyone nearby (see [Broadcast](#broadcast))
+- **Broadcast:** On/off, brightness, one color and the MAC address are sent unencrypted and can be read by anyone nearby (see [Broadcast](#broadcast))
 - **Authentication:** BLE pairing provides mutual authentication
 
 ### Limitations

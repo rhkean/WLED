@@ -54,10 +54,12 @@ namespace ble_proto {
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too little memory; retry
 
   // Broadcast: what any phone nearby can read without connecting or pairing. Sent in the scan response as service data
-  // of the service UUID: flags, brightness, then the main segment's first color (R, G, B). More bytes may follow later.
+  // of the service UUID: flags, brightness, the main segment's first color (R, G, B), then the MAC address that
+  // /json/info reports. More bytes may follow later.
   constexpr uint8_t BROADCAST_ON    = 0x01;  // the light is on; when off, the brightness is the one it had before
   constexpr uint8_t BROADCAST_BUSY  = 0x02;  // a phone is connected: no other one can connect now
-  constexpr size_t  BROADCAST_LEN   = 5;
+  constexpr size_t  BROADCAST_LEN   = 11;
+  constexpr char    SHORT_NAME[]    = "WLED";  // the full name "WLED_<last 6 digits of the MAC>" is too long to advertise
 }
 // AI: end
 

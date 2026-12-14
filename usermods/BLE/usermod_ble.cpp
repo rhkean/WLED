@@ -190,7 +190,11 @@ void BLEUsermod::initBLE() {
 
   // Initialize NimBLE device
   DEBUG_PRINTLN(F("BLE Usermod: NimBLEDevice::init()"));
-  NimBLEDevice::init(WLED_PRODUCT_NAME);
+  macAddress = strtoull(escapedMac.c_str(), nullptr, 16);
+  String fullName = escapedMac.substring(6);
+  fullName.toUpperCase();
+  fullName = String(ble_proto::SHORT_NAME) + '_' + fullName;
+  NimBLEDevice::init(fullName.c_str());  // read by the phone once it's connected
   NimBLEDevice::setMTU(ble_proto::MTU_PREFERRED);  // larger notifications = fewer chunks; the phone picks the final MTU
 
   // Security: bonding is only allowed while pairing mode is on (setPairingMode toggles it).
@@ -237,12 +241,15 @@ void BLEUsermod::initBLE() {
   // Setup advertising with the service UUID
   DEBUG_PRINTLN(F("BLE Usermod: Starting advertising"));
   NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
-  pAdv->addServiceUUID(serviceUUID);
-  pAdv->enableScanResponse(true);      // 2.x: keeps the name out of the 31-byte adv packet with the 128-bit UUID
-  pAdv->setName(WLED_PRODUCT_NAME);    // 2.x no longer advertises the device name automatically
+  // 31 bytes: the flags take 3, the service UUID 18 and the name 2 + its length
+  NimBLEAdvertisementData advertisement;
+  advertisement.setFlags(BLE_HS_ADV_F_DISC_GEN);
+  advertisement.addServiceUUID(serviceUUID);
+  advertisement.setShortName(ble_proto::SHORT_NAME);
+  pAdv->setAdvertisementData(advertisement);
   pAdv->setMinInterval(0x20);  // 20ms
   pAdv->setMaxInterval(0x40);  // 40ms
-  pAdv->start();  // updateBroadcast() adds the state
+  pAdv->start();  // updateBroadcast() adds the scan response
 
   DEBUG_PRINTLN(F("BLE Usermod: NimBLE initialization complete"));
 }
@@ -286,7 +293,8 @@ void BLEUsermod::updateBroadcast(bool isBusy) {
 
   const uint32_t color = strip.getMainSegment().colors[0];
   const uint8_t flags = (bri > 0 ? BROADCAST_ON : 0) | (isBusy ? BROADCAST_BUSY : 0);
-  const uint8_t data[BROADCAST_LEN] = { flags, briLast, R(color), G(color), B(color) };  // same on/bri as /json/state
+  uint8_t data[BROADCAST_LEN] = { flags, briLast, R(color), G(color), B(color) };  // same on/bri as /json/state
+  for (int i = 0; i < 6; i++) data[5 + i] = macAddress >> (8 * (5 - i));
 
   NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
   const bool restart = !pAdv->isAdvertising() || ((flags ^ broadcast[0]) & BROADCAST_BUSY);
@@ -300,10 +308,9 @@ void BLEUsermod::updateBroadcast(bool isBusy) {
     pAdv->setMinInterval(isBusy ? 0xA0 : 0x20);  // 100 ms, or 20 ms
     pAdv->setMaxInterval(isBusy ? 0xF0 : 0x40);  // 150 ms, or 40 ms
   }
-  // 31 bytes: the service data takes 18 + BROADCAST_LEN and the name 2 + its length, so 6 characters are left for it
+  // 31 bytes: the service data takes 18 + BROADCAST_LEN
   NimBLEAdvertisementData scanResponse;
   scanResponse.setServiceData(NimBLEUUID(BLE_SERVICE_UUID_STR), data, sizeof(data));
-  scanResponse.setName(std::string(WLED_PRODUCT_NAME).substr(0, 6));
   if (!pAdv->setScanResponseData(scanResponse)) return;  // tried again at the next check
   if (restart && !pAdv->start()) return;
   memcpy(broadcast, data, sizeof(data));
