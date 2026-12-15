@@ -207,6 +207,9 @@ bool isTrustedSource(AsyncWebServerRequest *request, bool requireEvidence) {
  * Integrated HTTP web server page declarations
  */
 
+#ifndef WLED_ENABLE_BLE
+static  // the BLE usermod uses it too (fcn_declare.h)
+#endif
 void generateEtag(char *etag, uint16_t eTagSuffix) {
   sprintf_P(etag, PSTR("%u-%02x-%04x"), WEB_BUILD_TIME, cacheInvalidate, eTagSuffix);
 }
@@ -479,6 +482,7 @@ static const Route routes[] PROGMEM = {
 #endif
 };
 
+#ifdef WLED_ENABLE_BLE
 // Answer a GET request that didn't come in through the web server, from the same table.
 // Returns false if no route matches.
 bool handleRoute(RequestData& req) {
@@ -493,6 +497,7 @@ bool handleRoute(RequestData& req) {
   }
   return false;
 }
+#endif
 // AI: end
 
 void initServer()
