@@ -1,0 +1,16 @@
+; Example envs for the BLE usermod: an official env plus the usermod.
+; WLED_ENABLE_BLE must be in build_flags, as WLED's own files need it too.
+; "_BLE" in the release name keeps the WLED app from offering official (non-BLE) updates.
+; WLED's usermod CI builds these envs.
+
+[env:esp32dev_ble]
+extends = env:esp32dev
+custom_usermods = ${env:esp32dev.custom_usermods} BLE
+build_unflags = ${env:esp32dev.build_unflags} -D WLED_RELEASE_NAME=\"ESP32\"
+build_flags = ${env:esp32dev.build_flags} -D WLED_RELEASE_NAME=\"ESP32_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32s3dev_16MB_opi_ble]
+extends = env:esp32s3dev_16MB_opi
+custom_usermods = ${env:esp32s3dev_16MB_opi.custom_usermods} BLE
+build_unflags = ${env:esp32s3dev_16MB_opi.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi\"
+build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_BLE\" -D WLED_ENABLE_BLE
