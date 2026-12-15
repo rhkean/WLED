@@ -11,36 +11,118 @@
 ; the regular CI default_envs - because it fully replaces the parent value.
 ;
 ; Do NOT commit a generated platformio_release.ini (it's in .gitignore).
+; Bluetooth (BLE usermod) builds: each env below is the official env of the
+; same board plus the BLE usermod. "_BLE" in the release name keeps the app
+; from offering an official (non-BLE) update to these boards and back.
+; Each board also gets a "_ble_debug" env: the same build with serial debug output.
 ; ----------------------------------------------------------------------------
 
 [platformio]
-default_envs = nodemcuv2
-               esp8266_2m
-               esp8266_2m_min
-               esp01_1m_full
-               nodemcuv2_160
-               esp8266_2m_160
-               esp01_1m_full_160
-               nodemcuv2_compat
-               esp8266_2m_compat
-               esp01_1m_full_compat
-               esp32dev
-               esp32dev_debug
-               esp32_eth
-               esp32_wrover
-               lolin_s2_mini
-               esp32c3dev
-               esp32c3dev_qio
-               esp32S3_wroom2
-               esp32s3dev_16MB_opi
-               esp32s3dev_8MB_opi
-               esp32s3dev_8MB_qspi
-               esp32s3dev_8MB_none
-               esp32s3_4M_qspi
-               ; HUB75 release-only envs
-               esp32dev_hub75
-               esp32dev_hub75_forum_pinout
-               adafruit_matrixportal_esp32s3
-               esp32s3dev_16MB_opi_hub75 ;; MoonHub
-               esp32s3dev_4MB_qspi_hub75 ;; HD-WF2
-               waveshare_esp32s3_32MB_hub75
+default_envs = esp32dev_ble
+               esp32_eth_ble
+               esp32_wrover_ble
+               esp32S3_wroom2_ble
+               esp32s3dev_16MB_opi_ble
+               esp32s3dev_8MB_opi_ble
+               esp32s3dev_8MB_qspi_ble
+               esp32s3dev_8MB_none_ble
+               esp32s3_4M_qspi_ble
+               esp32dev_ble_debug
+               esp32_eth_ble_debug
+               esp32_wrover_ble_debug
+               esp32S3_wroom2_ble_debug
+               esp32s3dev_16MB_opi_ble_debug
+               esp32s3dev_8MB_opi_ble_debug
+               esp32s3dev_8MB_qspi_ble_debug
+               esp32s3dev_8MB_none_ble_debug
+               esp32s3_4M_qspi_ble_debug
+
+[env:esp32dev_ble]
+extends = env:esp32dev
+custom_usermods = ${env:esp32dev.custom_usermods} BLE
+build_unflags = ${env:esp32dev.build_unflags} -D WLED_RELEASE_NAME=\"ESP32\"
+build_flags = ${env:esp32dev.build_flags} -D WLED_RELEASE_NAME=\"ESP32_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32_eth_ble]
+extends = env:esp32_eth
+custom_usermods = ${env:esp32_eth.custom_usermods} BLE
+build_unflags = ${env:esp32_eth.build_unflags} -D WLED_RELEASE_NAME=\"ESP32_Ethernet\"
+build_flags = ${env:esp32_eth.build_flags} -D WLED_RELEASE_NAME=\"ESP32_Ethernet_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32_wrover_ble]
+extends = env:esp32_wrover
+custom_usermods = ${env:esp32_wrover.custom_usermods} BLE
+build_unflags = ${env:esp32_wrover.build_unflags} -D WLED_RELEASE_NAME=\"ESP32_WROVER\"
+build_flags = ${env:esp32_wrover.build_flags} -D WLED_RELEASE_NAME=\"ESP32_WROVER_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32S3_wroom2_ble]
+extends = env:esp32S3_wroom2
+custom_usermods = ${env:esp32S3_wroom2.custom_usermods} BLE
+build_unflags = ${env:esp32S3_wroom2.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_WROOM-2\"
+build_flags = ${env:esp32S3_wroom2.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_WROOM-2_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32s3dev_16MB_opi_ble]
+extends = env:esp32s3dev_16MB_opi
+custom_usermods = ${env:esp32s3dev_16MB_opi.custom_usermods} BLE
+build_unflags = ${env:esp32s3dev_16MB_opi.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi\"
+build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32s3dev_8MB_opi_ble]
+extends = env:esp32s3dev_8MB_opi
+custom_usermods = ${env:esp32s3dev_8MB_opi.custom_usermods} BLE
+build_unflags = ${env:esp32s3dev_8MB_opi.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi\"
+build_flags = ${env:esp32s3dev_8MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32s3dev_8MB_qspi_ble]
+extends = env:esp32s3dev_8MB_qspi
+custom_usermods = ${env:esp32s3dev_8MB_qspi.custom_usermods} BLE
+build_unflags = ${env:esp32s3dev_8MB_qspi.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_qspi\"
+build_flags = ${env:esp32s3dev_8MB_qspi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_qspi_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32s3dev_8MB_none_ble]
+extends = env:esp32s3dev_8MB_none
+custom_usermods = ${env:esp32s3dev_8MB_none.custom_usermods} BLE
+build_unflags = ${env:esp32s3dev_8MB_none.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_none\"
+build_flags = ${env:esp32s3dev_8MB_none.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_none_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32s3_4M_qspi_ble]
+extends = env:esp32s3_4M_qspi
+custom_usermods = ${env:esp32s3_4M_qspi.custom_usermods} BLE
+build_unflags = ${env:esp32s3_4M_qspi.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_4M_qspi\"
+build_flags = ${env:esp32s3_4M_qspi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_4M_qspi_BLE\" -D WLED_ENABLE_BLE
+
+[env:esp32dev_ble_debug]
+extends = env:esp32dev_ble
+build_flags = ${env:esp32dev.build_flags} -D WLED_RELEASE_NAME=\"ESP32_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32_eth_ble_debug]
+extends = env:esp32_eth_ble
+build_flags = ${env:esp32_eth.build_flags} -D WLED_RELEASE_NAME=\"ESP32_Ethernet_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32_wrover_ble_debug]
+extends = env:esp32_wrover_ble
+build_flags = ${env:esp32_wrover.build_flags} -D WLED_RELEASE_NAME=\"ESP32_WROVER_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32S3_wroom2_ble_debug]
+extends = env:esp32S3_wroom2_ble
+build_flags = ${env:esp32S3_wroom2.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_WROOM-2_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32s3dev_16MB_opi_ble_debug]
+extends = env:esp32s3dev_16MB_opi_ble
+build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32s3dev_8MB_opi_ble_debug]
+extends = env:esp32s3dev_8MB_opi_ble
+build_flags = ${env:esp32s3dev_8MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32s3dev_8MB_qspi_ble_debug]
+extends = env:esp32s3dev_8MB_qspi_ble
+build_flags = ${env:esp32s3dev_8MB_qspi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_qspi_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32s3dev_8MB_none_ble_debug]
+extends = env:esp32s3dev_8MB_none_ble
+build_flags = ${env:esp32s3dev_8MB_none.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_none_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+[env:esp32s3_4M_qspi_ble_debug]
+extends = env:esp32s3_4M_qspi_ble
+build_flags = ${env:esp32s3_4M_qspi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_4M_qspi_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
