@@ -702,9 +702,11 @@ class RequestData {
     virtual void sendFile(const String& path, bool download) = 0; // file from the board's storage; download: save it, don't show it
     virtual AsyncWebServerRequest* http() { return nullptr; } // only for requests to the web server
 };
-bool handleRoute(RequestData& req);
 // AI: end
+#ifdef WLED_ENABLE_BLE
+bool handleRoute(RequestData& req);                 // GET request that didn't come through the web server (BLE usermod)
 void generateEtag(char *etag, uint16_t eTagSuffix); // etag: at least 24 bytes
+#endif
 
 //ws.cpp
 void handleWs();

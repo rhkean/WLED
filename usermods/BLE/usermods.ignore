@@ -1,0 +1,2 @@
+The BLE usermod needs -D WLED_ENABLE_BLE in build_flags, because WLED's own files use it too,
+so it can't be part of the all-usermods build. platformio_override.ini.sample has envs that build it.
