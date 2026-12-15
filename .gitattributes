@@ -1,0 +1,4 @@
+# ble-release only: in a merge, take the other branch's package files as they are.
+# tools/ble-release.sh sets the driver and writes the release version afterwards.
+package.json      merge=theirs
+package-lock.json merge=theirs
