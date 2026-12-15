@@ -162,13 +162,8 @@ void BLEUsermod::addToJsonInfo(JsonObject& root) {
     return;
   }
 
-  infoArr.add(F("enabled"));
-
-  if (pairingMode) {
-    infoArr.add(F("pairing mode active"));
-  } else {
-    infoArr.add(F("paired devices only"));
-  }
+  // One text: the info page joins an array's entries without a separator (value + unit)
+  infoArr.add(pairingMode ? F("enabled, pairing mode active") : F("enabled, paired devices only"));
 
   // TODO: Add more info (connected clients, etc.)
 }
