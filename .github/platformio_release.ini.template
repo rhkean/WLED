@@ -36,6 +36,8 @@ default_envs = esp32dev_ble
                esp32s3dev_8MB_qspi_ble_debug
                esp32s3dev_8MB_none_ble_debug
                esp32s3_4M_qspi_ble_debug
+               esp32s3dev_16MB_opi_ble_underglow
+               esp32s3dev_16MB_opi_ble_underglow_debug
 
 [env:esp32dev_ble]
 extends = env:esp32dev
@@ -126,3 +128,15 @@ build_flags = ${env:esp32s3dev_8MB_none.build_flags} -D WLED_RELEASE_NAME=\"ESP3
 [env:esp32s3_4M_qspi_ble_debug]
 extends = env:esp32s3_4M_qspi_ble
 build_flags = ${env:esp32s3_4M_qspi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_4M_qspi_BLE_DEBUG\" -D WLED_ENABLE_BLE ${common.debug_flags}
+
+;; Underglow: the 16 MB S3 build with the Temperature and multi_relay usermods
+[env:esp32s3dev_16MB_opi_ble_underglow]
+extends = env:esp32s3dev_16MB_opi_ble
+custom_usermods = ${env:esp32s3dev_16MB_opi.custom_usermods} BLE Temperature multi_relay
+build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_UNDERGLOW\" -D WLED_ENABLE_BLE
+  -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"'
+
+[env:esp32s3dev_16MB_opi_ble_underglow_debug]
+extends = env:esp32s3dev_16MB_opi_ble_underglow
+build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_UNDERGLOW_DEBUG\" -D WLED_ENABLE_BLE
+  -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"' ${common.debug_flags}
