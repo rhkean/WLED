@@ -5,6 +5,16 @@
 # commits and tags it, and pushes branch and tag. The tag starts the release workflow,
 # which builds the envs in .github/platformio_release.ini.template into a draft release.
 # Usage: tools/ble-release.sh [source branch]   (default: feature/ble-secure-usermod)
+#
+# Preferred: bring the changes in with a pull request first, so the release notes list it
+# (the changelog step only finds merged PRs and issues in this repository):
+#   1. On GitHub, open a PR in rhkean/WLED (not wled/WLED!): base ble-release <- feature/ble-secure-usermod,
+#      e.g. gh pr create --repo rhkean/WLED --base ble-release --head feature/ble-secure-usermod
+#      Its title is the line in the release notes.
+#   2. Merge it with "Create a merge commit" (not squash or rebase).
+#   3. git pull on ble-release, then run this script: its merge finds nothing to do.
+# If the PR shows a conflict in package.json / package-lock.json (WLED changed its version),
+# skip the PR and let this script merge: GitHub ignores the merge rule in .gitattributes.
 set -euo pipefail
 
 source_branch=${1:-feature/ble-secure-usermod}
