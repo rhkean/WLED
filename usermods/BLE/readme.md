@@ -46,7 +46,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 In the web UI under Settings → Usermods, section "Bluetooth":
 
 - `enabled` — Enable/disable BLE (default: true). WLED restarts when it changes.
-- `wifi-off` — Switch WiFi off while BLE is enabled (default: false), including the access point. Only takes effect once a phone is paired. Everything that needs a network stops working: the web UI over WiFi, sync, MQTT, NTP and so on. Removing the board on the phone doesn't bring WiFi back, as the board still has the phone stored. To get back in, double-click button 0 and pair again, or hold button 0 for 6 seconds: the WLED access point opens until the next restart. Don't hold it for more than 10 seconds: that resets all settings.
+- `wifi-off` — Switch WiFi off while BLE is enabled (default: false), including the access point. Only takes effect once a phone is paired. Everything that needs a network stops working: the web UI over WiFi, sync, ESP-NOW remotes, MQTT, NTP and so on. Removing the board on the phone doesn't bring WiFi back, as the board still has the phone stored. To get back in, double-click button 0 and pair again, or hold button 0 for 6 seconds: the WLED access point opens until the next restart. Don't hold it for more than 10 seconds: that resets all settings.
 
 Possible later:
 
@@ -149,7 +149,6 @@ The `RHKeanBLE_S3` environment extends `esp32s3dev_8MB_opi` and adds:
 ```
 -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi_BLE\"   # Unique release name (no official OTA match)
 -D WLED_MAX_BUTTONS=7                          # 7 buttons available
--D WLED_DISABLE_ESPNOW                         # Off for now: ESP-NOW + BLE failed with older code; to be retested
 ```
 
 All other WLED features stay enabled, WebSockets included. NimBLE-Arduino `^2.6.0` is installed automatically from this usermod's `library.json`; don't add it to the env's `lib_deps`.
