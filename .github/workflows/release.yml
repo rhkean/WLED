@@ -37,6 +37,10 @@ jobs:
       with:
           token: ${{ secrets.GITHUB_TOKEN }} 
           sinceTag: v0.15.0
+          # Bluetooth releases: the pull requests are merged into ble-release, not into the default branch;
+          # list only this release's, not every release since sinceTag
+          releaseBranch: ble-release
+          onlyLastTag: true
           maxIssues: 500
           # Exclude issues that were closed without resolution from changelog
           excludeLabels: 'stale,wontfix,duplicate,invalid,external,question,use-as-is,not_planned'       
