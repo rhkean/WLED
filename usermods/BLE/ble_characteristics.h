@@ -53,14 +53,16 @@ namespace ble_proto {
   constexpr uint16_t STATUS_INSUFFICIENT_STORAGE = 507;  // upload that doesn't fit in the board's storage
   constexpr uint16_t STATUS_BUSY               = 503;  // JSON buffer busy or too little memory; retry
 
-  // Broadcast: what any phone nearby can read without connecting or pairing. Sent in the scan response as service data
-  // of the service UUID: flags, brightness, the main segment's first color (R, G, B), then the MAC address that
-  // /json/info reports. More bytes may follow later.
-  constexpr uint8_t BROADCAST_ON    = 0x01;  // the light is on; when off, the brightness is the one it had before
-  constexpr uint8_t BROADCAST_BUSY  = 0x02;  // a phone is connected: no other one can connect now
-  constexpr uint8_t BROADCAST_WIFI  = 0x04;  // the board is connected to a network: a phone on the same one can reach it there
-  constexpr size_t  BROADCAST_LEN   = 11;
-  constexpr char    SHORT_NAME[]    = "WLED";  // the full name "WLED_<last 6 digits of the MAC>" is too long to advertise
+  // Broadcast: what any phone nearby can read without connecting or pairing. Sent in the scan response, after the full
+  // name, as manufacturer data: the company ID (little-endian), then flags, brightness, the main segment's first color
+  // (R, G, B), its effect, the preset (the running playlist, else the preset; 0 = none), its palette, then the MAC
+  // address that /json/info reports. Phones keep one manufacturer data per company ID, so there is no second one.
+  constexpr uint8_t  BROADCAST_ON    = 0x01;  // the light is on; when off, the brightness is the one it had before
+  constexpr uint8_t  BROADCAST_BUSY  = 0x02;  // a phone is connected: no other one can connect now
+  constexpr uint8_t  BROADCAST_WIFI  = 0x04;  // the board is connected to a network: a phone on the same one can reach it there
+  constexpr uint16_t BROADCAST_COMPANY_ID = 0x02E5;  // Espressif, in the Bluetooth SIG's company identifiers
+  constexpr size_t   BROADCAST_LEN   = 14;
+  constexpr char     NAME_PREFIX[]   = "WLED";  // the full name is "WLED_<last 6 digits of the MAC>"
 }
 // AI: end
 
