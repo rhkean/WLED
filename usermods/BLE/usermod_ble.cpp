@@ -252,7 +252,7 @@ void BLEUsermod::initBLE() {
   NimBLEAdvertising* pAdv = NimBLEDevice::getAdvertising();
   // 21 of 31 bytes: the flags take 3, the service UUID 18; the name is in the scan response (updateBroadcast())
   NimBLEAdvertisementData advertisement;
-  advertisement.setFlags(BLE_HS_ADV_F_DISC_GEN);
+  advertisement.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);  // LE only: else dual-mode hosts may try BR/EDR
   advertisement.addServiceUUID(serviceUUID);
   pAdv->setAdvertisementData(advertisement);
   pAdv->setMinInterval(0x20);  // 20ms
