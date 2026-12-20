@@ -13,7 +13,7 @@
  * BLE Usermod - Secure Bluetooth Low Energy control with NimBLE
  * Features:
  *  - Encrypted bonded/paired devices only
- *  - Pairing mode enabled via button0 double-click (30 sec timeout)
+ *  - Pairing mode enabled via a double-click on the pairing button (usermod setting, 30 sec timeout)
  *  - Two characteristics carry the same JSON as the HTTP API:
  *      SI      (…4B04): notifies state + info on every change, like /ws
  *      Request (…4B05): write "GET <path>" or "POST <path>" + body; the answer comes back as notifications
@@ -25,7 +25,7 @@
  * Characteristic UUIDs replace the last 4 hex digits of the service UUID:
  *   Pattern: 47c08578-33a2-490b-b15c-2917f987XXXX (SI = 4B04, Request = 4B05)
  *
- * Security (always on): a phone must pair, during the 30 s window opened by double-clicking button 0,
+ * Security (always on): a phone must pair, during the 30 s window opened by double-clicking the pairing button,
  * before it can write or subscribe. Every link is encrypted; unbonded links are dropped.
  * There is no open-access build: in BLE, pairing and encryption are the same mechanism.
  */
@@ -157,6 +157,7 @@ class BLEUsermod : public Usermod {
 
     // WiFi is switched off while BLE is on, see updateWifi()
     bool noWifi = false;
+    uint8_t pairButton = 0;                            // WLED button (LED settings) that opens the pairing window
     static const uint32_t WIFI_CHECK_INTERVAL_MS = 1000;
     static const uint8_t WIFI_OFF_DELAY = 3;           // in checks: the answer to the saved settings is sent first
     uint32_t lastWifiCheck = 0;
@@ -171,6 +172,7 @@ class BLEUsermod : public Usermod {
     static const char _name[];
     static const char _enabled[];
     static const char _noWifi[];
+    static const char _pairButton[];
 
     // Private methods
     void initBLE();
@@ -231,18 +233,21 @@ class BLEUsermod : public Usermod {
     inline bool isEnabled() { return enabled; }
     inline bool isPairingMode() { return pairingMode; }
 
-    // Watches button 0 for a double-click (enables pairing mode); never consumes the button
+    // Watches the pairing button for a double-click (enables pairing mode); never consumes the button
     bool handleButton(uint8_t b) override;
 
-    // Called when button0 is double-clicked
-    void onButton0DoubleClick();
+    // Called when the pairing button is double-clicked
+    void onPairButtonDoubleClick();
+
+    // A push (normal or inverted) or touch button with a pin: the types the pairing button may have
+    static bool isPairable(int b);
 
     // Called from the NimBLE host task (ble_callbacks.h); they only queue work for loop()
     void onBleWrite(const uint8_t* data, size_t len, uint16_t connHandle);
     void onBleSubscribe(Channel ch, bool notify, uint16_t connHandle);
 
   private:
-    // AI: below section - button 0 double-click detection, timing mirrors wled00/button.cpp
+    // AI: below section - pairing button double-click detection, timing mirrors wled00/button.cpp
     static const uint16_t BTN_DEBOUNCE_MS = 50;      // WLED_DEBOUNCE_THRESHOLD
     static const uint16_t BTN_LONG_PRESS_MS = 600;   // WLED_LONG_PRESS
     static const uint16_t BTN_DOUBLE_PRESS_MS = 350; // WLED_DOUBLE_PRESS
