@@ -6,7 +6,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 - **Secure by Default:** Only allows connections from bonded (paired) devices
 - **Encrypted:** All communication encrypted; authentication required
-- **Button-Activated Pairing:** Pairing mode enabled only via button0 double-click (30-second timeout)
+- **Button-Activated Pairing:** Pairing mode enabled only via a double-click on the pairing button (button 0 unless set otherwise, 30-second timeout)
 - **Same data as HTTP:** two characteristics carry WLED's JSON API (`/json/state`, `/json/info`, `/json/si`)
 - **Real-Time Sync:** the state is pushed on every change, at the same moments as WebSocket (`/ws`) clients are updated
 - **Data Chunking:** answers are split into notifications that fit the connection's MTU
@@ -21,7 +21,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 
 ### Initial Pairing
 
-1. **Enable pairing mode:** Double-click button 0
+1. **Enable pairing mode:** Double-click the pairing button (button 0 by default)
    - Device will advertise and accept new BLE connections for 30 seconds
    - Pairing mode turns off by itself after 30 seconds
 
@@ -30,7 +30,7 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
    - Initiate pairing (requires PIN or just-works pairing)
    - Bond information saved in device NVS (survives power loss)
 
-3. **Regular use:** Double-click button 0 again if you need to pair additional devices
+3. **Regular use:** Double-click the pairing button again if you need to pair additional devices
 
 ### Mobile Client Development
 
@@ -46,7 +46,8 @@ Adds secure Bluetooth Low Energy (BLE) support to WLED using NimBLE, allowing co
 In the web UI under Settings → Usermods, section "Bluetooth":
 
 - `enabled` — Enable/disable BLE (default: true). WLED restarts when it changes.
-- `wifi-off` — Switch WiFi off while BLE is enabled (default: false), including the access point. Only takes effect once a phone is paired. Everything that needs a network stops working: the web UI over WiFi, sync, ESP-NOW remotes, MQTT, NTP and so on. Removing the board on the phone doesn't bring WiFi back, as the board still has the phone stored. To get back in, double-click button 0 and pair again, or hold button 0 for 6 seconds: the WLED access point opens until the next restart. Don't hold it for more than 10 seconds: that resets all settings.
+- `pair-button` — The WLED button whose double-click opens the pairing window (default: button 0). The list shows only the push (normal or inverted) and touch buttons set up in the LED settings. Set the button up on the LED & Hardware page first, as for macros. Without one, no phone could pair: Bluetooth stays off and its settings are greyed out, until a pairing button is set up (the board then restarts once). Settings sent as JSON (`/json/cfg`) may only switch Bluetooth on together with a valid `pair-button`; an invalid `pair-button` is ignored. Holding button 0 for 6 or 10 seconds (WLED's access point, factory reset) stays on button 0.
+- `wifi-off` — Switch WiFi off while BLE is enabled (default: false), including the access point. Only takes effect once a phone is paired. Everything that needs a network stops working: the web UI over WiFi, sync, ESP-NOW remotes, MQTT, NTP and so on. Removing the board on the phone doesn't bring WiFi back, as the board still has the phone stored. To get back in, double-click the pairing button and pair again, or hold button 0 for 6 seconds: the WLED access point opens until the next restart. Don't hold it for more than 10 seconds: that resets all settings.
 
 Possible later:
 
@@ -155,7 +156,7 @@ All other WLED features stay enabled, WebSockets included. NimBLE-Arduino `^2.6.
 
 ### Pairing type
 
-A phone must always pair during the 30 s window (double-click button 0) before it can read, write or subscribe, and every link is encrypted. There is no open-access build: in Bluetooth LE, pairing and encryption are the same mechanism, so a phone can only prove it is the paired one by encrypting.
+A phone must always pair during the 30 s window (double-click the pairing button) before it can read, write or subscribe, and every link is encrypted. There is no open-access build: in Bluetooth LE, pairing and encryption are the same mechanism, so a phone can only prove it is the paired one by encrypting.
 
 By default only **LE Secure Connections** pairing is accepted; no build flag is needed. To also accept older **legacy** pairing (for old phones or adapters), add one flag:
 
@@ -191,7 +192,7 @@ How it works: legacy pairing is compiled out of NimBLE with `MYNEWT_VAL_BLE_SM_L
 - Check serial debug output for errors
 
 ### Can't connect even after pairing
-- Ensure button0 double-click was detected (watch for serial output)
+- Ensure the pairing button double-click was detected (watch for serial output)
 - Verify pairing mode is active (LED should indicate, app should show pairing UI)
 - Check mobile app supports BLE pairing
 
@@ -221,7 +222,7 @@ usermods/BLE/
 
 **Implementation Status:**
 - ✅ Secure pairing (30 s window, bonded + encrypted only, Secure Connections)
-- ✅ Button 0 double-click detection (`handleButton()` hook)
+- ✅ Pairing button double-click detection (`handleButton()` hook, `pair-button` setting)
 - ✅ SI + Request characteristics (`/json/state`, `/json/info`, `/json/si`), not yet tested on hardware
 - ⏳ Web UI files and a file manifest over Request
 - Not planned: OTA updates over BLE (use Wi-Fi)
