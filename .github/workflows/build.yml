@@ -8,6 +8,14 @@ on:
         description: 'Build the release env matrix (uses .github/platformio_release.ini.template)'
         type: boolean
         default: false
+      ref:
+        description: 'Branch or commit to build (default: the commit that started the workflow)'
+        type: string
+        default: ''
+      version:
+        description: 'Version to build with instead of the one in package.json (e.g. for nightlies)'
+        type: string
+        default: ''
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -19,9 +27,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.ref }}
     - name: Apply release config
       if: inputs.release
-      run: cp .github/platformio_release.ini.template platformio_release.ini
+      # the build list of the workflow's own commit (ble-release), also when another branch is built
+      run: |
+        git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+        git show FETCH_HEAD:.github/platformio_release.ini.template > platformio_release.ini
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
@@ -46,14 +59,24 @@ jobs:
         environment: ${{ fromJSON(needs.get_default_envs.outputs.environments) }}
     steps:
     - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.ref }}
     - name: Apply release config
       if: inputs.release
-      run: cp .github/platformio_release.ini.template platformio_release.ini
+      # the build list of the workflow's own commit (ble-release), also when another branch is built
+      run: |
+        git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+        git show FETCH_HEAD:.github/platformio_release.ini.template > platformio_release.ini
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
         node-version-file: '.nvmrc'
         cache: 'npm'
+    - name: Set the version
+      if: inputs.version != ''
+      env:
+        NEW_VERSION: ${{ inputs.version }}
+      run: npm version --no-git-tag-version --allow-same-version "$NEW_VERSION"
     - run: |
         npm ci
         VERSION=`date +%y%m%d0`
@@ -106,6 +129,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Use Node.js
         uses: actions/setup-node@v4
         with:
