@@ -15,10 +15,10 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   if (!(req.indexOf("win") >= 0)) return false;
 
   int pos = 0;
-  DEBUG_PRINTF_P(PSTR("API req: %s\n"), req.c_str());
+  DEBUG_PRINTF_P("API req: %s\n", req.c_str());
 
   //segment select (sets main segment)
-  pos = req.indexOf(F("SM="));
+  pos = req.indexOf("SM=");
   if (pos > 0 && !realtimeMode) {
     strip.setMainSegmentId(getNumVal(req, pos));
   }
@@ -27,7 +27,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
 
   bool singleSegment = false;
 
-  pos = req.indexOf(F("SS="));
+  pos = req.indexOf("SS=");
   if (pos > 0) {
     unsigned t = getNumVal(req, pos);
     if (t < strip.getSegmentsNum()) {
@@ -37,7 +37,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   }
 
   Segment& selseg = strip.getSegment(selectedSeg);
-  pos = req.indexOf(F("SV=")); //segment selected
+  pos = req.indexOf("SV="); //segment selected
   if (pos > 0) {
     unsigned t = getNumVal(req, pos);
     if (t == 2) for (unsigned i = 0; i < strip.getSegmentsNum(); i++) strip.getSegment(i).selected = false; // unselect other segments
@@ -66,19 +66,19 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   uint16_t stopY   = selseg.stopY;
   uint8_t  grpI    = selseg.grouping;
   uint16_t spcI    = selseg.spacing;
-  pos = req.indexOf(F("&S=")); //segment start
+  pos = req.indexOf("&S="); //segment start
   if (pos > 0) {
     startI = std::abs(getNumVal(req, pos));
   }
-  pos = req.indexOf(F("S2=")); //segment stop
+  pos = req.indexOf("S2="); //segment stop
   if (pos > 0) {
     stopI = std::abs(getNumVal(req, pos));
   }
-  pos = req.indexOf(F("GP=")); //segment grouping
+  pos = req.indexOf("GP="); //segment grouping
   if (pos > 0) {
     grpI = std::max(1,getNumVal(req, pos));
   }
-  pos = req.indexOf(F("SP=")); //segment spacing
+  pos = req.indexOf("SP="); //segment spacing
   if (pos > 0) {
     spcI = std::max(0,getNumVal(req, pos));
   }
@@ -86,13 +86,13 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   selseg.setGeometry(startI, stopI, grpI, spcI, UINT16_MAX, startY, stopY, selseg.map1D2D);
   strip.resume();
 
-  pos = req.indexOf(F("RV=")); //Segment reverse
+  pos = req.indexOf("RV="); //Segment reverse
   if (pos > 0) selseg.reverse = req.charAt(pos+3) != '0';
 
-  pos = req.indexOf(F("MI=")); //Segment mirror
+  pos = req.indexOf("MI="); //Segment mirror
   if (pos > 0) selseg.mirror = req.charAt(pos+3) != '0';
 
-  pos = req.indexOf(F("SB=")); //Segment brightness/opacity
+  pos = req.indexOf("SB="); //Segment brightness/opacity
   if (pos > 0) {
     byte segbri = getNumVal(req, pos);
     selseg.setOption(SEG_OPTION_ON, segbri); // use transition
@@ -101,7 +101,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
     }
   }
 
-  pos = req.indexOf(F("SW=")); //segment power
+  pos = req.indexOf("SW="); //segment power
   if (pos > 0) {
     switch (getNumVal(req, pos)) {
       case 0:  selseg.setOption(SEG_OPTION_ON, false);      break; // use transition
@@ -110,16 +110,16 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
     }
   }
 
-  pos = req.indexOf(F("PS=")); //saves current in preset
+  pos = req.indexOf("PS="); //saves current in preset
   #ifdef WLED_ENABLE_PRESET_CSRF_BLOCK
   if (pos > 0 && request && !isTrustedSource(request, request->method() == HTTP_GET)) pos = -1; // cross-site preset save blocked
   #endif
   if (pos > 0) savePreset(getNumVal(req, pos));
 
-  pos = req.indexOf(F("P1=")); //sets first preset for cycle
+  pos = req.indexOf("P1="); //sets first preset for cycle
   if (pos > 0) presetCycMin = getNumVal(req, pos);
 
-  pos = req.indexOf(F("P2=")); //sets last preset for cycle
+  pos = req.indexOf("P2="); //sets last preset for cycle
   if (pos > 0) presetCycMax = getNumVal(req, pos);
 
   //apply preset
@@ -127,7 +127,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
     applyPreset(presetCycCurr);
   }
 
-  pos = req.indexOf(F("NP")); //advances to next preset in a playlist
+  pos = req.indexOf("NP"); //advances to next preset in a playlist
   if (pos > 0) doAdvancePlaylist = true;
 
   //set brightness
@@ -147,7 +147,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
 
   #ifdef WLED_ENABLE_LOXONE
   //lox parser
-  pos = req.indexOf(F("LX=")); // Lox primary color
+  pos = req.indexOf("LX="); // Lox primary color
   if (pos > 0) {
     int lxValue = getNumVal(req, pos);
     if (parseLx(lxValue, colIn)) {
@@ -156,7 +156,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
       col0Changed = true;
     }
   }
-  pos = req.indexOf(F("LY=")); // Lox secondary color
+  pos = req.indexOf("LY="); // Lox secondary color
   if (pos > 0) {
     int lxValue = getNumVal(req, pos);
     if(parseLx(lxValue, colInSec)) {
@@ -168,39 +168,39 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   #endif
 
   //set hue
-  pos = req.indexOf(F("HU="));
+  pos = req.indexOf("HU=");
   if (pos > 0) {
     uint16_t temphue = getNumVal(req, pos);
     byte tempsat = 255;
-    pos = req.indexOf(F("SA="));
+    pos = req.indexOf("SA=");
     if (pos > 0) {
       tempsat = getNumVal(req, pos);
     }
-    byte sec = req.indexOf(F("H2"));
+    byte sec = req.indexOf("H2");
     colorHStoRGB(temphue, tempsat, (sec>0) ? colInSec : colIn);
     col0Changed |= (!sec); col1Changed |= sec;
   }
 
   //set white spectrum (kelvin)
-  pos = req.indexOf(F("&K="));
+  pos = req.indexOf("&K=");
   if (pos > 0) {
-    byte sec = req.indexOf(F("K2"));
+    byte sec = req.indexOf("K2");
     colorKtoRGB(getNumVal(req, pos), (sec>0) ? colInSec : colIn);
     col0Changed |= (!sec); col1Changed |= sec;
   }
 
   //set color from HEX or 32bit DEC
-  pos = req.indexOf(F("CL="));
+  pos = req.indexOf("CL=");
   if (pos > 0) {
     colorFromDecOrHexString(colIn, (char*)req.substring(pos + 3).c_str());
     col0Changed = true;
   }
-  pos = req.indexOf(F("C2="));
+  pos = req.indexOf("C2=");
   if (pos > 0) {
     colorFromDecOrHexString(colInSec, (char*)req.substring(pos + 3).c_str());
     col1Changed = true;
   }
-  pos = req.indexOf(F("C3="));
+  pos = req.indexOf("C3=");
   if (pos > 0) {
     byte tmpCol[4];
     colorFromDecOrHexString(tmpCol, (char*)req.substring(pos + 3).c_str());
@@ -210,7 +210,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   }
 
   //set to random hue SR=0->1st SR=1->2nd
-  pos = req.indexOf(F("SR"));
+  pos = req.indexOf("SR");
   if (pos > 0) {
     byte sec = getNumVal(req, pos);
     setRandomColor(sec? colInSec : colIn);
@@ -229,7 +229,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   }
 
   //swap 2nd & 1st
-  pos = req.indexOf(F("SC"));
+  pos = req.indexOf("SC");
   if (pos > 0) {
     std::swap(col0,col1);
     col0Changed = col1Changed = true;
@@ -258,7 +258,7 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   for (unsigned i = 0; i < strip.getSegmentsNum(); i++) {
     Segment& seg = strip.getSegment(i);
     if (i != selectedSeg && (singleSegment || !seg.isActive() || !seg.isSelected())) continue; // skip non main segments if not applying to all
-    if (fxModeChanged)    seg.setMode(effectIn, req.indexOf(F("FXD="))>0);  // apply defaults if FXD= is specified
+    if (fxModeChanged)    seg.setMode(effectIn, req.indexOf("FXD=")>0);  // apply defaults if FXD= is specified
     if (speedChanged)     seg.speed     = speedIn;
     if (intensityChanged) seg.intensity = intensityIn;
     if (paletteChanged)   seg.setPalette(paletteIn);
@@ -274,31 +274,31 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   }
 
   //set advanced overlay
-  pos = req.indexOf(F("OL="));
+  pos = req.indexOf("OL=");
   if (pos > 0) {
     overlayCurrent = getNumVal(req, pos);
   }
 
   //apply macro (deprecated, added for compatibility with pre-0.11 automations)
-  pos = req.indexOf(F("&M="));
+  pos = req.indexOf("&M=");
   if (pos > 0) {
     applyPreset(getNumVal(req, pos) + 16);
   }
 
   //toggle send UDP direct notifications
-  pos = req.indexOf(F("SN="));
+  pos = req.indexOf("SN=");
   if (pos > 0) notifyDirect = (req.charAt(pos+3) != '0');
 
   //toggle receive UDP direct notifications
-  pos = req.indexOf(F("RN="));
+  pos = req.indexOf("RN=");
   if (pos > 0) receiveGroups = (req.charAt(pos+3) != '0') ? receiveGroups | 1 : receiveGroups & 0xFE;
 
   //receive live data via UDP/Hyperion
-  pos = req.indexOf(F("RD="));
+  pos = req.indexOf("RD=");
   if (pos > 0) receiveDirect = (req.charAt(pos+3) != '0');
 
   //main toggle on/off (parse before nightlight, #1214)
-  pos = req.indexOf(F("&T="));
+  pos = req.indexOf("&T=");
   if (pos > 0) {
     nightlightActive = false; //always disable nightlight when toggling
     switch (getNumVal(req, pos))
@@ -311,8 +311,8 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
 
   //toggle nightlight mode
   bool aNlDef = false;
-  if (req.indexOf(F("&ND")) > 0) aNlDef = true;
-  pos = req.indexOf(F("NL="));
+  if (req.indexOf("&ND") > 0) aNlDef = true;
+  pos = req.indexOf("NL=");
   if (pos > 0)
   {
     if (req.charAt(pos+3) == '0')
@@ -332,14 +332,14 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   }
 
   //set nightlight target brightness
-  pos = req.indexOf(F("NT="));
+  pos = req.indexOf("NT=");
   if (pos > 0) {
     nightlightTargetBri = getNumVal(req, pos);
     nightlightActiveOld = false; //re-init
   }
 
   //toggle nightlight fade
-  pos = req.indexOf(F("NF="));
+  pos = req.indexOf("NF=");
   if (pos > 0)
   {
     nightlightMode = getNumVal(req, pos);
@@ -348,24 +348,24 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   }
   if (nightlightMode > NL_MODE_SUN) nightlightMode = NL_MODE_SUN;
 
-  pos = req.indexOf(F("TT="));
+  pos = req.indexOf("TT=");
   if (pos > 0) transitionDelay = getNumVal(req, pos);
   strip.setTransition(transitionDelay);
 
   //set time (unix timestamp)
-  pos = req.indexOf(F("ST="));
+  pos = req.indexOf("ST=");
   if (pos > 0) {
     setTimeFromAPI(getNumVal(req, pos));
   }
 
   //set countdown goal (unix timestamp)
-  pos = req.indexOf(F("CT="));
+  pos = req.indexOf("CT=");
   if (pos > 0) {
     countdownTime = getNumVal(req, pos);
     if (countdownTime - toki.second() > 0) countdownOverTriggered = false;
   }
 
-  pos = req.indexOf(F("LO="));
+  pos = req.indexOf("LO=");
   if (pos > 0) {
     realtimeOverride = getNumVal(req, pos);
     if (realtimeOverride > 2) realtimeOverride = REALTIME_OVERRIDE_ALWAYS;
@@ -375,19 +375,19 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
     }
   }
 
-  pos = req.indexOf(F("RB"));
+  pos = req.indexOf("RB");
   if (pos > 0) doReboot = true;
 
   // clock mode, 0: normal, 1: countdown
-  pos = req.indexOf(F("NM="));
+  pos = req.indexOf("NM=");
   if (pos > 0) countdownMode = (req.charAt(pos+3) != '0');
 
-  pos = req.indexOf(F("U0=")); //user var 0
+  pos = req.indexOf("U0="); //user var 0
   if (pos > 0) {
     userVar0 = getNumVal(req, pos);
   }
 
-  pos = req.indexOf(F("U1=")); //user var 1
+  pos = req.indexOf("U1="); //user var 1
   if (pos > 0) {
     userVar1 = getNumVal(req, pos);
   }
@@ -396,11 +396,11 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
   // global colPri[], effectCurrent, ... are updated in stateChanged()
   if (!apply) return true; // when called by JSON API, do not call colorUpdated() here
 
-  pos = req.indexOf(F("&NN")); //do not send UDP notifications this time
+  pos = req.indexOf("&NN"); //do not send UDP notifications this time
   stateUpdated((pos > 0) ? CALL_MODE_NO_NOTIFY : CALL_MODE_DIRECT_CHANGE);
 
   // internal call, does not send XML response
-  pos = req.indexOf(F("IN"));
+  pos = req.indexOf("IN");
   if ((request != nullptr) && (pos < 1)) {
     auto response = request->beginResponseStream("text/xml");
     XML_response(*response);

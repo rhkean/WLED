@@ -10,20 +10,20 @@
 //build XML response to HTTP /win API request
 void XML_response(Print& dest)
 {
-  dest.printf_P(PSTR("<?xml version=\"1.0\" ?><vs><ac>%d</ac>"), (nightlightActive && nightlightMode > NL_MODE_SET) ? (briT16 >> 8) : bri);
+  dest.printf_P("<?xml version=\"1.0\" ?><vs><ac>%d</ac>", (nightlightActive && nightlightMode > NL_MODE_SET) ? (briT16 >> 8) : bri);
   for (int i = 0; i < 3; i++)
   {
-   dest.printf_P(PSTR("<cl>%d</cl>"), colPri[i]);
+   dest.printf_P("<cl>%d</cl>", colPri[i]);
   }
   for (int i = 0; i < 3; i++)
   {
-    dest.printf_P(PSTR("<cs>%d</cs>"), colSec[i]);
+    dest.printf_P("<cs>%d</cs>", colSec[i]);
   }
-  dest.printf_P(PSTR("<ns>%d</ns><nr>%d</nr><nl>%d</nl><nf>%d</nf><nd>%d</nd><nt>%d</nt><fx>%d</fx><sx>%d</sx><ix>%d</ix><fp>%d</fp><wv>%d</wv><ws>%d</ws><ps>%d</ps><cy>%d</cy><ds>%s%s</ds><ss>%d</ss></vs>"),
+  dest.printf_P("<ns>%d</ns><nr>%d</nr><nl>%d</nl><nf>%d</nf><nd>%d</nd><nt>%d</nt><fx>%d</fx><sx>%d</sx><ix>%d</ix><fp>%d</fp><wv>%d</wv><ws>%d</ws><ps>%d</ps><cy>%d</cy><ds>%s%s</ds><ss>%d</ss></vs>",
     notifyDirect, receiveGroups!=0, nightlightActive, nightlightMode > NL_MODE_SET, nightlightDelayMins,
     nightlightTargetBri, effectCurrent, effectSpeed, effectIntensity, effectPalette,
     strip.hasWhiteChannel() ? colPri[3] : -1, colSec[3], currentPreset, currentPlaylist >= 0,
-    serverDescription, realtimeMode ? PSTR(" (live)") : "",
+    serverDescription, realtimeMode ? " (live)" : "",
     strip.getFirstSelectedSegId()
   );
 }
@@ -103,17 +103,17 @@ uint64_t getConfiguredUMPins(JsonObject tmp)
 void getSettingsJS(byte subPage, Print& settingsScript)
 {
   //0: menu 1: wifi 2: leds 3: ui 4: sync 5: time 6: sec
-  DEBUG_PRINTF_P(PSTR("settings resp %u\n"), (unsigned)subPage);
+  DEBUG_PRINTF_P("settings resp %u\n", (unsigned)subPage);
 
   if (subPage <0 || subPage >SUBPAGE_LAST) return;
 
   if (subPage == SUBPAGE_MENU)
   {
   #ifdef WLED_DISABLE_2D // include only if 2D is not compiled in
-    settingsScript.print(F("gId('2dbtn').style.display='none';"));
+    settingsScript.print("gId('2dbtn').style.display='none';");
   #endif
   #ifdef WLED_ENABLE_DMX // include only if DMX is enabled
-    settingsScript.print(F("gId('dmxbtn').style.display='';"));
+    settingsScript.print("gId('dmxbtn').style.display='';");
   #endif
   }
 
