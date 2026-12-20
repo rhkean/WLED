@@ -17,6 +17,12 @@
   #warning "BLE usermod: BLE_ALLOW_LEGACY_PAIRING has no effect while MYNEWT_VAL_BLE_SM_LEGACY=0; remove that flag from build_flags"
 #endif
 
+// setup_ble.py sizes NimBLE's subscription store (CCCD records) for its paired phones (BLE_MAX_BONDS): one record per
+// phone and characteristic that can notify or indicate. Too few, and NimBLE deletes the oldest pairing to make room.
+static_assert(MYNEWT_VAL_BLE_STORE_MAX_CCCDS == MYNEWT_VAL_BLE_STORE_MAX_BONDS * (BLEUsermod::CH_COUNT + 1),
+              "BLE usermod: subscription records must be 3 per paired phone (SI, Request, GATT Service Changed) - setup_ble.py did not run or is out of date");
+static_assert(!MYNEWT_VAL_ENC_ADV_DATA, "BLE usermod: NimBLE's GAP Key Material characteristic can indicate too - add it to CCCDS_PER_BOND in setup_ble.py");
+
 #ifndef WLED_ENABLE_BLE
   #error "BLE usermod: add -D WLED_ENABLE_BLE to build_flags, WLED's own files need it too"
 #endif

@@ -152,6 +152,14 @@ The `RHKeanBLE_S3` environment extends `esp32s3dev_8MB_opi` and adds:
 -D WLED_MAX_BUTTONS=7                          # 7 buttons available
 ```
 
+Optional:
+
+```
+-D BLE_MAX_BONDS=3                             # paired phones the board remembers (1 to 8, default: 2)
+```
+
+Pairing one more phone than that makes the board forget the phone paired longest ago. The build sizes NimBLE's subscription store to match (3 records per phone), since NimBLE would otherwise drop a pairing when that store runs out.
+
 All other WLED features stay enabled, WebSockets included. NimBLE-Arduino `^2.6.0` is installed automatically from this usermod's `library.json`; don't add it to the env's `lib_deps`.
 
 ### Pairing type
