@@ -40,6 +40,7 @@ jobs:
       nightly: ${{ steps.sync.outputs.nightly }}
       commit: ${{ steps.sync.outputs.commit }}
       version: ${{ steps.sync.outputs.version }}
+      previous: ${{ steps.sync.outputs.previous }}
     steps:
     - name: Check out all branches
       uses: actions/checkout@v4
@@ -110,13 +111,27 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         COMMIT: ${{ needs.sync.outputs.commit }}
         VERSION: ${{ needs.sync.outputs.version }}
+        PREVIOUS: ${{ needs.sync.outputs.previous }}
       run: |
-        gh release delete ble-nightly -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
         printf '%s\n' \
           "Nightly Bluetooth (BLE) builds of feature/ble-secure-usermod, commit $COMMIT, synced with WLED main." \
           "" \
           "Version $VERSION. Untested development builds: use the numbered releases for boards in use." \
           > notes.md
+        # the commits since the last nightly (without the "Sync with ..." merge commits); GitHub's compare returns up to 250
+        url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...$COMMIT"
+        if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" = "$COMMIT" ]; then
+          printf '\n## Changes since the last nightly\nNone: same commit as the last nightly.\n' >> notes.md
+        elif [ -n "$PREVIOUS" ] && counts=$(gh api "repos/$GITHUB_REPOSITORY/compare/$PREVIOUS...$COMMIT" \
+            --jq '"\(.total_commits) \(.commits | length)"' 2>/dev/null); then
+          printf '\n## Changes since the last nightly (%s)\n' "${PREVIOUS:0:8}" >> notes.md
+          gh api "repos/$GITHUB_REPOSITORY/compare/$PREVIOUS...$COMMIT" --jq '.commits[] | select(.parents | length == 1)
+            | "- [`\(.sha[0:8])`](\(.html_url)) \(.commit.message | split("\n")[0]) - \(.commit.author.name)"' >> notes.md
+          read -r total listed <<< "$counts"
+          [ "$total" -gt "$listed" ] && printf '\nOnly the first %s of %s commits are listed.\n' "$listed" "$total" >> notes.md
+          printf '\nFull list: %s\n' "$url" >> notes.md
+        fi
+        gh release delete ble-nightly -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
         gh release create ble-nightly -R "$GITHUB_REPOSITORY" --target "$COMMIT" --prerelease \
           --title "BLE nightly $(date -u +%Y-%m-%d) (${COMMIT:0:8})" --notes-file notes.md *.bin
 

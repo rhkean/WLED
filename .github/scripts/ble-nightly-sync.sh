@@ -14,7 +14,8 @@
 # turns that into an issue.
 #
 # Environment: DRY_RUN=true (merge and build, push nothing), FORCE=true (build the nightly even without changes).
-# Outputs (GITHUB_OUTPUT): nightly=true|false, commit=<feature/ble-secure-usermod commit>, version=<nightly version>
+# Outputs (GITHUB_OUTPUT): nightly=true|false, commit=<feature/ble-secure-usermod commit>, version=<nightly version>,
+#                          previous=<commit of the last nightly, empty if none>
 set -euo pipefail
 
 FAIL_FILE="$RUNNER_TEMP/failure.md"
@@ -142,4 +143,5 @@ base=$(git show "$FEAT:package.json" | node -p "JSON.parse(require('fs').readFil
 output nightly true
 output commit "$FEAT"
 output version "$base.$(date -u +%Y%m%d).nightly"
+output previous "$last"
 # AI: end
