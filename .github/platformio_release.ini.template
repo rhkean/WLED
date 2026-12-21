@@ -169,12 +169,12 @@ build_flags = ${env:esp32s3dev_8MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32
 
 [env:esp32_quinled_miniV4_usermods_ble_debug]
 extends = env:esp32_quinled_miniV4_usermods_ble
-custom_usermods = * BLE !MAX17048_v2
+custom_usermods = * BLE
 build_flags = ${env:esp32dev.build_flags} -D WLED_RELEASE_NAME=\"QuinLED-ESP32-MiniV4_USERMODS_BLE_DEBUG\" -D WLED_ENABLE_BLE
   -D BOARD_HAS_PSRAM -DTOUCH_CS=9 ${common.debug_flags}
 
 [env:esp32s3dev_8MB_opi_usermods_ble_debug]
 extends = env:esp32s3dev_8MB_opi_usermods_ble
-custom_usermods = * BLE !BME68X_v2 !MAX17048_v2
+custom_usermods = * BLE !BME68X_v2
 build_flags = ${env:esp32s3dev_8MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi_USERMODS_BLE_DEBUG\" -D WLED_ENABLE_BLE
   -DTOUCH_CS=9 ${common.debug_flags}
