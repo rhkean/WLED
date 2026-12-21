@@ -50,4 +50,4 @@ I am attempting to keep these builds in sync with WLED's v17.0.0-devV5 developme
 - One route table for HTTP and Bluetooth requests.
 
 ## Boards
-ESP32 (dev, Ethernet, WROVER), ESP32-S3 (WROOM-2, 16 MB opi, 8 MB opi/qspi/no PSRAM, 4 MB qspi) and the 16 MB opi underglow build, each also as a `_DEBUG` build with serial debug output. Release names differ from WLED's official ones (`_BLE`, `_BLE_DEBUG`, `_UNDERGLOW`), so the app doesn't offer official (non-BLE) updates for these boards.
+ESP32 (dev, Ethernet, WROVER), ESP32-S3 (WROOM-2, 16 MB opi, 8 MB opi/qspi/no PSRAM, 4 MB qspi) and the 16 MB opi underglow build, each also as a `_DEBUG` build with serial debug output. Two builds with all usermods plus BLE: QuinLED-ESP32 Mini (8 MB flash, PSRAM) and ESP32-S3 8 MB opi (without BME68X_v2, whose Bosch library has no S3 version). Release names differ from WLED's official ones (`_BLE`, `_BLE_DEBUG`, `_UNDERGLOW`, `_USERMODS_BLE`), so the app doesn't offer official (non-BLE) updates for these boards.

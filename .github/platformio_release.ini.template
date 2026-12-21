@@ -38,6 +38,8 @@ default_envs = esp32dev_ble
                esp32s3_4M_qspi_ble_debug
                esp32s3dev_16MB_opi_ble_underglow
                esp32s3dev_16MB_opi_ble_underglow_debug
+               esp32_quinled_mini_usermods_ble
+               esp32s3dev_8MB_opi_usermods_ble
 
 [env:esp32dev_ble]
 extends = env:esp32dev
@@ -140,3 +142,25 @@ build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP3
 extends = env:esp32s3dev_16MB_opi_ble_underglow
 build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_UNDERGLOW_DEBUG\" -D WLED_ENABLE_BLE
   -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"' ${common.debug_flags}
+
+; All usermods + BLE. "*" skips usermods with a usermods.ignore file (BLE has one), so BLE is named.
+; QuinLED-ESP32 module (ESP32-PICO-MINI-02U, 8MB flash + 2MB PSRAM), board setup as in QuinLED's
+; platformio_override.ini (github.com/intermittech/QuinLED-Firmware, env dig-Uno-V4)
+[env:esp32_quinled_mini_usermods_ble]
+extends = env:esp32dev
+board_build.partitions = ${esp32.large_partitions}
+board_upload.flash_size = 8MB
+board_upload.maximum_size = 8388608
+custom_usermods = * BLE
+build_unflags = ${env:esp32dev.build_unflags} -D WLED_RELEASE_NAME=\"ESP32\"
+build_flags = ${env:esp32dev.build_flags} -D WLED_RELEASE_NAME=\"QuinLED-ESP32-Mini_USERMODS_BLE\" -D WLED_ENABLE_BLE
+  -D BOARD_HAS_PSRAM -DTOUCH_CS=9
+
+; ESP32-S3: Bosch's BSEC library (BME68X_v2) has no S3 binary, so "!BME68X_v2" leaves it out
+; (needs this branch's pio-scripts/load_usermods.py, copied in by build.yml)
+[env:esp32s3dev_8MB_opi_usermods_ble]
+extends = env:esp32s3dev_8MB_opi
+custom_usermods = * BLE !BME68X_v2
+build_unflags = ${env:esp32s3dev_8MB_opi.build_unflags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi\"
+build_flags = ${env:esp32s3dev_8MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi_USERMODS_BLE\" -D WLED_ENABLE_BLE
+  -DTOUCH_CS=9

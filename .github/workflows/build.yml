@@ -35,6 +35,8 @@ jobs:
       run: |
         git fetch --quiet --depth=1 origin "$GITHUB_SHA"
         git show FETCH_HEAD:.github/platformio_release.ini.template > platformio_release.ini
+        # and its usermod loader, which understands "!name" in custom_usermods
+        git show FETCH_HEAD:pio-scripts/load_usermods.py > pio-scripts/load_usermods.py
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
@@ -67,6 +69,8 @@ jobs:
       run: |
         git fetch --quiet --depth=1 origin "$GITHUB_SHA"
         git show FETCH_HEAD:.github/platformio_release.ini.template > platformio_release.ini
+        # and its usermod loader, which understands "!name" in custom_usermods
+        git show FETCH_HEAD:pio-scripts/load_usermods.py > pio-scripts/load_usermods.py
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
