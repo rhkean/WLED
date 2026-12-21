@@ -126,9 +126,9 @@ $(cat "$RUNNER_TEMP/push.log")"
 
   # pull request ci/unified_json_posts -> unified_json_posts, if ci has something new and none is open yet
   if has_new "$CI" $o/unified_json_posts; then
-    open=$(gh pr list --head ci/unified_json_posts --base unified_json_posts --state open --json number -q '.[0].number')
+    open=$(gh pr list -R "$GITHUB_REPOSITORY" --head ci/unified_json_posts --base unified_json_posts --state open --json number -q '.[0].number')
     if [ -z "$open" ]; then
-      gh pr create --head ci/unified_json_posts --base unified_json_posts \
+      gh pr create -R "$GITHUB_REPOSITORY" --head ci/unified_json_posts --base unified_json_posts \
         --title "Sync unified_json_posts with WLED main" \
         --body "Opened by the nightly sync workflow. Merging updates PR wled/WLED#6042, so it stays manual.
 

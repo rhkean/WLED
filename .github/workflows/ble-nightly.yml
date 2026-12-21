@@ -80,9 +80,9 @@ jobs:
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         { cat "$RUNNER_TEMP/failure.md" 2>/dev/null || echo "The sync stopped with an unexpected error."; echo; echo "Workflow run: $RUN_URL"; } > "$RUNNER_TEMP/issue.md"
-        open=$(gh issue list --state open --search 'in:title "Nightly sync failed"' --json number -q '.[0].number')
-        if [ -n "$open" ]; then gh issue comment "$open" --body-file "$RUNNER_TEMP/issue.md"
-        else gh issue create --title "Nightly sync failed" --body-file "$RUNNER_TEMP/issue.md"; fi
+        open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search 'in:title "Nightly sync failed"' --json number -q '.[0].number')
+        if [ -n "$open" ]; then gh issue comment "$open" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/issue.md"
+        else gh issue create -R "$GITHUB_REPOSITORY" --title "Nightly sync failed" --body-file "$RUNNER_TEMP/issue.md"; fi
 
   build:
     name: Build
