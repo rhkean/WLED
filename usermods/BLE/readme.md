@@ -145,12 +145,13 @@ More bytes may follow in later versions. The board advertises the short name `WL
 
 ## Build Flags
 
-The `RHKeanBLE_S3` environment extends `esp32s3dev_8MB_opi` and adds:
+Required in every build with this usermod:
 
 ```
--D WLED_RELEASE_NAME=\"ESP32-S3_8MB_opi_BLE\"   # Unique release name (no official OTA match)
--D WLED_MAX_BUTTONS=7                          # 7 buttons available
+-D WLED_ENABLE_BLE                             # WLED's own files need it too, not only the usermod
 ```
+
+`platformio_override.ini.sample` has two example envs, `esp32dev_ble` and `esp32s3dev_16MB_opi_ble`. Each extends the official env, adds `BLE` to `custom_usermods`, and sets a release name ending in `_BLE`, so the WLED app doesn't offer official (non-BLE) updates for the board.
 
 Optional:
 
@@ -190,7 +191,7 @@ How it works: legacy pairing is compiled out of NimBLE with `MYNEWT_VAL_BLE_SM_L
 ### Limitations
 - **Range:** BLE limited to ~50-100m (depending on antenna and environment)
 - **Pairing Window:** 30 seconds to prevent brute-force pairing
-- **Device Limit:** 3 bonds (the oldest is replaced) and one connection at a time
+- **Device Limit:** 2 paired phones by default (`BLE_MAX_BONDS`; the oldest is replaced) and one connection at a time
 
 ## Troubleshooting
 
