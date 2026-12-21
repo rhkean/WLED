@@ -113,11 +113,10 @@ jobs:
         VERSION: ${{ needs.sync.outputs.version }}
         PREVIOUS: ${{ needs.sync.outputs.previous }}
       run: |
-        printf '%s\n' \
-          "Nightly Bluetooth (BLE) builds of feature/ble-secure-usermod, commit $COMMIT, synced with WLED main." \
-          "" \
-          "Version $VERSION. Untested development builds: use the numbered releases for boards in use." \
-          > notes.md
+        # the fixed description (.github/ble-nightly-notes.md of the workflow's commit), then this build's details
+        gh api -H "Accept: application/vnd.github.raw" \
+          "repos/$GITHUB_REPOSITORY/contents/.github/ble-nightly-notes.md?ref=$GITHUB_SHA" > notes.md
+        printf '\n## This build\nVersion %s, built from commit %s.\n' "$VERSION" "$COMMIT" >> notes.md
         # the commits since the last nightly (without the "Sync with ..." merge commits); GitHub's compare returns up to 250
         url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...$COMMIT"
         if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" = "$COMMIT" ]; then
