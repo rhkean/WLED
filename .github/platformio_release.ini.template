@@ -138,12 +138,12 @@ build_flags = ${env:esp32s3_4M_qspi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3
 extends = env:esp32s3dev_16MB_opi_ble
 custom_usermods = ${env:esp32s3dev_16MB_opi.custom_usermods} BLE Temperature multi_relay
 build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_UNDERGLOW\" -D WLED_ENABLE_BLE
-  -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"'
+  -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"' -D WLED_DISABLE_2D
 
 [env:esp32s3dev_16MB_opi_ble_underglow_debug]
 extends = env:esp32s3dev_16MB_opi_ble_underglow
 build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_UNDERGLOW_DEBUG\" -D WLED_ENABLE_BLE
-  -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"' ${common.debug_flags}
+  -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"' -D WLED_DISABLE_2D ${common.debug_flags}
 
 ; All usermods + BLE. "*" skips usermods with a usermods.ignore file (BLE has one), so BLE is named.
 ; QuinLED-ESP32 module (ESP32-PICO-MINI-02U, 8MB flash + 2MB PSRAM), board setup as in QuinLED's
