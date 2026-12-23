@@ -137,6 +137,9 @@ build_flags = ${env:esp32s3_4M_qspi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3
 [env:esp32s3dev_16MB_opi_ble_underglow]
 extends = env:esp32s3dev_16MB_opi_ble
 custom_usermods = ${env:esp32s3dev_16MB_opi.custom_usermods} BLE Temperature multi_relay
+build_unflags = ${env:esp32s3dev_16MB_opi_ble.build_unflags}
+  -D WLED_PS_DONT_REPLACE_FX  ;; let the 1D particle system replace the classic effects it has versions of (saves flash)
+  -D WLED_ENABLE_GIF          ;; no GIF playback (Image effect)
 build_flags = ${env:esp32s3dev_16MB_opi.build_flags} -D WLED_RELEASE_NAME=\"ESP32-S3_16MB_opi_UNDERGLOW\" -D WLED_ENABLE_BLE
   -D WLED_PRODUCT_NAME='"WLED-BLE"' -D SERVERNAME='"WLED-BLE"' -D WLED_DISABLE_2D
 
