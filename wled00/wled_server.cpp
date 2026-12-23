@@ -283,9 +283,9 @@ static String dmxProcessor(const String& var)
 // The text that replaces %MSG% in PAGE_msg
 static String messageText(const String& headl, const String& subl, uint32_t optt)
 {
-    String messageBody = headl;
+    String messageBody = htmlEscape(headl);
     messageBody += "</h2>";
-    messageBody += subl;
+    messageBody += htmlEscape(subl);
 
     if (optt < 60) //redirect to settings after optionType seconds
     {
