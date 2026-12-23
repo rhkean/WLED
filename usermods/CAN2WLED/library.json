@@ -1,0 +1,9 @@
+{
+  "name": "CAN2WLED",
+  "build": {
+    "libArchive": false,
+    "extraScript": "settings_js.py"
+  },
+  "platforms": ["espressif32"],
+  "dependencies": {}
+}
