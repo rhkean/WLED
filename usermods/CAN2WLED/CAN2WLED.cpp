@@ -28,7 +28,11 @@
 
 static_assert(SOC_TWAI_SUPPORTED, "CAN2WLED needs a chip with a TWAI (CAN) controller");
 
+#ifdef BOARD_HAS_PSRAM
 static constexpr uint8_t  MAX_RULES        = 32;      // rules per board
+#else
+static constexpr uint8_t  MAX_RULES        = 16;      // fewer without PSRAM, to save DRAM
+#endif
 static constexpr uint8_t  CAN_DATA_LEN     = CanEquation::MAX_FRAME_LEN;
 static constexpr uint32_t MAX_STD_ID       = 0x7FF;
 static constexpr uint32_t MAX_EXT_ID       = 0x1FFFFFFF;

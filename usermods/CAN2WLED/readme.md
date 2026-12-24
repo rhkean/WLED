@@ -44,7 +44,7 @@ Usermods settings page, section "CAN2WLED" (keys as stored in `cfg.json`):
 | `br` | bitrate: 125, 250, 500 kbit/s or 1 Mbit/s (default 500 kbit/s) |
 | `pin` | RX and TX GPIO |
 | `ext` | allow extended (29-bit) IDs in the rules (default off) |
-| `rules` | list of rules (see below), at most 32 |
+| `rules` | list of rules (see below), at most 32 (16 in builds without PSRAM support) |
 
 On the settings page, "+" adds a rule at the end, "-" removes the last rule, and the ✕ after a rule's title removes
 that rule (the rules after it move up). A new installation starts with no rules.

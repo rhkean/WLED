@@ -1,6 +1,6 @@
 # Underglow design: LEDs, CAN signals, effects and relays
 
-Status: 2026-12-23. Paths starting with `docs/temp/` are local and not part of the repo.
+Status: 2026-12-24. Paths starting with `docs/temp/` are local and not part of the repo.
 
 Labels: **[decided]** by the user · **[proposed]** by Claude, not confirmed · **[open]** still to decide or measure.
 Unless it says "tested", statements about WLED come from reading the code and were not tried on a board.
@@ -12,7 +12,7 @@ published as open source, so nothing car-specific is fixed in the code.
 
 | Part | Job | Status |
 |---|---|---|
-| `CAN2WLED` usermod | receives messages, evaluates rules, applies JSON; later light sleep | settings + startup committed (`1f55d5c6`, not pushed) |
+| `CAN2WLED` usermod | receives messages, evaluates rules, applies JSON; later light sleep | settings, startup and formulas done; rules don't run yet |
 | `user_fx` usermod | our own turn signal effects | nothing written |
 | `multi_relay` usermod (exists in WLED) | switches the power of underglow/grille (high-side switch + Bosch relay) and interior (high-side switch) | not tried |
 | Presets | layout (boot preset), looks, and the JSON of the rules | nothing written |
@@ -161,7 +161,8 @@ of its list, whatever `id` says.
 
 ## 5. CAN2WLED: rules
 
-**A rule = name, ID (with extended checkbox), equation, preset slot** [decided]. Max. 32 rules.
+**A rule = name, ID (with extended checkbox), equation, preset slot** [decided]. Max. 32 rules, 16 in builds
+without PSRAM support (`BOARD_HAS_PSRAM` not set) [decided].
 
 **Action: JSON from a preset slot** [decided, user idea]. The slot only stores the JSON; it isn't loaded as a preset:
 - It's written and tested in WLED's preset editor. CAN2WLED reads it into memory at startup and applies it with `deserializeState()`,
@@ -169,9 +170,9 @@ of its list, whatever `id` says.
 - Advantages over running the preset: a playlist isn't cancelled (unless the JSON contains `fx`), no file access per signal, and
   several rules can act in the same pass.
 - After a preset is edited, the slots must be read again: watch `presetsModifiedTime`.
-- WLED's JSON memory is shared: if it's busy, the rule stays marked and is applied in the next pass.
+- WLED's JSON memory is shared: if it's busy, the rule is checked again in the next pass (section 6).
 - `{"ps":n}` inside the JSON is ignored if n is already the current preset.
-- [open] Maximum length: 256 characters were agreed for JSON inside the rule; does this also apply to slots?
+- [open] Maximum length: 256 characters were agreed for JSON inside the rule; for slots see the proposal in section 6.
 - No direct segment control in C++ [decided]: JSON lets every rule be customized. (Also, `getSegment()` with an unknown ID returns the main
   segment, so the wrong LEDs would change.)
 
@@ -211,15 +212,154 @@ Sample IDs: `docs/temp/CAN2WLED/can_ids_ft86_gen2.csv`, downloaded sources in `d
 
 ## 6. CAN2WLED: data flow
 
-1. **`start()`** [decided except details]: builds one slot per different ID from the active rules (rules with the same ID share it), sets the
-   hardware filter, translates the equations and starts the controller.
-2. **Interrupt** [decided]: stores only the latest message per watched ID; no queue, no rule evaluation. IDs without a slot are ignored.
-3. **`loop()`** [decided]: makes one copy of each new slot and evaluates all rules with that ID against the same copy, in rule order.
+1. **`start()`** [decided except details]: makes one entry per different ID from the active rules (rules with the same ID share it), sets the
+   hardware filter and starts the controller.
+2. **Interrupt** [decided]: stores only the latest message per watched ID; no queue, no rule evaluation. Other IDs are ignored.
+3. **`loop()`** [decided]: makes one copy of each new message and evaluates all rules with that ID against the same copy, in rule order.
 4. A rule that changes from false to true applies its JSON.
 
-Details [proposed]: a slot holds the ID with its 11/29-bit flag (4 bytes), 8 data bytes, length, "new" flag. The interrupt finds the slot by
-comparing one after the other. A counter per slot, changed before and after writing, tells `loop()` to copy again if the interrupt wrote
-meanwhile (no critical section).
+The rest of this section up to "Hardware filter" is **[proposed]**. "Slot" always means a preset slot; the entry for an ID is a "watched ID".
+
+### Who runs when
+
+| Code | Runs in | May touch |
+|---|---|---|
+| `onRxDone()` | interrupt, on the core that started the controller | only the watched IDs |
+| `loop()` | WLED's main task | watched IDs (reading), rules, actions |
+| `readFromConfig()` | main task at boot, **web server task** when settings are saved | rules; watched IDs only while the controller is stopped |
+
+So there are two places where data has to be protected: interrupt ↔ `loop()`, and settings ↔ `loop()`.
+
+### Data structures
+
+```cpp
+// latest message of one watched ID; written by the interrupt, read by loop()
+struct WatchedId {
+  uint32_t id;                          // bit 31 set = extended ID; only changed while the controller is stopped
+  std::atomic<uint32_t> version{0};     // odd = the interrupt is writing; changes with every message
+  std::atomic<uint32_t> data[2];        // 8 data bytes
+  std::atomic<uint32_t> len;            // number of data bytes
+  uint32_t seenVersion = 0;             // only loop(): version it has already evaluated
+};
+
+struct CanRule {
+  // as now: name, id, ext, preset (= slot number), and useFormula with formula + equation, or dataMask + dataValue
+  uint8_t watched;                      // index in watchedIds
+  bool    lastResult = false;           // only loop(): to find the change from false to true
+  char   *action = nullptr;             // JSON text from the preset slot, nullptr = none
+
+  bool matches(const uint8_t *data, uint8_t len) const;   // formula > 0, or mask and value
+};
+
+WatchedId watchedIds[MAX_RULES];        // worst case: every rule has its own ID
+uint8_t   watchedCount;
+SemaphoreHandle_t rulesLock;            // mutex: settings <-> loop()
+bool          reloadActions;            // set when settings were read
+unsigned long actionsTime;              // presetsModifiedTime when the slots were read
+```
+
+- About 25 bytes per watched ID (0.8 KB for 32 rules, 0.4 KB for 16) and about 100 bytes per rule (3.1 / 1.6 KB), plus formulas and actions.
+- `data` is two 32-bit values, because the chip can read or write these in one step; 64 bits would need a lock.
+- Two rules with the same slot each keep their own copy of the JSON: simpler, and signals have short JSON.
+
+### Data flow
+
+```text
+ CAN bus -> hardware filter -> onRxDone()                     interrupt
+                                 find the watched ID, store the message
+                                        |
+                                   watchedIds[]               version counter, no lock
+                                        |
+                               loop()   v                     main task
+                                 new version? -> copy -> rules with this ID, in rule order
+                                 false -> true? -> JSON memory free? -> deserializeState(action)
+                                                          no -> same check again in the next pass
+
+ presets.json --(start, or presets changed)--> loop(): action texts in memory
+ settings page --(readFromConfig, web server task)--> rules     rulesLock
+```
+
+### Interrupt -> loop()
+
+The interrupt never waits, and `loop()` never blocks the interrupt. The version counter shows whether a copy is complete:
+
+```cpp
+// interrupt, the only writer
+version = version + 1;                  // odd: writing
+data[0], data[1], len = message;
+version = version + 1;                  // even: complete
+
+// loop()
+before = version;
+if (before == seenVersion || before is odd) -> next ID     // nothing new, or being written
+copy data and len;
+if (version != before) -> next ID                          // overwritten while copying: again in the next pass
+```
+
+- The real code needs the right memory order (`std::atomic_thread_fence`), because interrupt and `loop()` can run on different cores.
+- No "new" flag: setting it in the interrupt and clearing it in `loop()` could lose a message that arrives in between.
+- The interrupt finds the ID by comparing one after the other: at most 32 comparisons, no search structure needed.
+- `onRxDone()` skips remote frames (they carry no data) and always returns false, because it wakes no task.
+- During flash writes the interrupt is delayed (the driver's interrupt isn't in IRAM in the framework build), so messages can be lost. Harmless,
+  because the car repeats them.
+
+### loop(): evaluate and apply
+
+1. Usermod off or controller not running: return.
+2. Settings or presets have changed: read the slots again (see below).
+3. Take `rulesLock` without waiting; if it's taken, return and continue in the next pass.
+4. For each watched ID with a new message: copy it and evaluate its rules.
+   - No rule changes from false to true: store the results and `seenVersion`. This is the normal case and needs no JSON memory.
+   - Otherwise: store **nothing** and remember that something has to be applied.
+5. If something has to be applied: release `rulesLock`, get the JSON memory (`requestJSONBufferLock()`), take `rulesLock` again and repeat step 4;
+   this time apply the JSON of each rule that fires, and store the results. JSON memory not available: the next pass starts again at 1.
+
+- This way no list of waiting rules is needed, and the newest message always decides. With a list, an old "brake off" could be applied after a newer
+  "brake on".
+- **Order of the locks: always JSON memory first, then `rulesLock`.** Saving settings does the same, because WLED holds the JSON memory while it calls
+  `readFromConfig()`. In the opposite order, both could wait for each other.
+- WLED waits up to 250 ms for the JSON memory; LEDs stand still for that time. It should be rare: only while a web request is being handled.
+- A signal that comes and goes while the JSON memory is busy is missed.
+- The JSON is applied with `CALL_MODE_NO_NOTIFY`, so that signals aren't sent to other WLED devices. [open] Or should they be?
+
+### Settings -> loop()
+
+`readFromConfig()` stops the controller, takes `rulesLock` (waits at most 500 ms, otherwise keeps the old settings), replaces the rules, sets
+`reloadActions`, builds `watchedIds`, releases the lock and starts the controller. All rules begin with false again.
+
+### Reading the slots
+
+- In `loop()`, not in `setup()`: when `reloadActions` is set or `presetsModifiedTime` differs from `actionsTime`. It needs the JSON memory and
+  reads the file, so it isn't done while a signal is waiting.
+- Each used slot is read with `readObjectFromFileUsingId()`, name and quick load label are removed, and the rest is kept as text (`p_malloc()`: PSRAM if
+  the board has it).
+- A rule whose slot is empty or too long doesn't run; the settings page says so, like for an invalid formula.
+- [open] Maximum length of an action. Proposed: 1024 characters. The turn signal example has about 100, and it limits memory to 32 KB if all 32 rules
+  use it fully (16 KB for 16 rules without PSRAM).
+- `presetsModifiedTime` counts in seconds: a preset saved twice in the same second may be read only once.
+
+### Memory (worst case)
+
+Every rule has its own ID, a formula of 128 characters and a JSON text of 1024 characters:
+
+| Data | Per rule | 32 rules, with PSRAM | 16 rules, without PSRAM |
+|---|---|---|---|
+| Latest messages (`watchedIds`) | 24 bytes | 0.8 KB DRAM | 0.4 KB DRAM |
+| Rules | 100 bytes | 3.1 KB DRAM | 1.6 KB DRAM |
+| Formula texts | 144 bytes | 4.5 KB DRAM | 2.3 KB DRAM |
+| Translated formulas | up to 432 bytes | 13.5 KB DRAM | 6.8 KB DRAM |
+| JSON texts | 1028 bytes | 32.1 KB **PSRAM** | 16.1 KB DRAM |
+| **DRAM in total** | | **22 KB** | **27 KB** |
+
+- Calculated from the code and this proposal, not measured on a board. The largest translated formula (429 bytes) was measured on the PC with
+  `.1+.1+.1...`, the most wasteful formula found.
+- Not included: up to about 1 KB for memory management, and the CAN driver's own memory.
+- Formulas are in DRAM because the framework keeps allocations of up to 4096 bytes there when it can.
+
+### Still to decide
+
+- [open] No message for a longer time (car switched off while braking): the last state stays. Proposed: leave it, and solve it together with light sleep.
+- [open] Pass duration with all rules firing at once: measure on both boards.
 
 No longer needed: list of waiting presets, queue length option.
 
@@ -290,7 +430,7 @@ Light sleep, data pins low while sleeping, wake by the WUP signal (wake-up patte
 ## 10. Next steps
 
 1. Equation engine: done, in the usermod (`can_equation.*`). Tests and board timing: `docs/temp/CAN2WLED/equation/`.
-2. Final data structures; then slots, `loop()` and JSON from the slots. Source for old code: `docs/temp/CAN2WLED/full_2026-12-23/`.
+2. Data structures and data flow: proposal in section 6, to be confirmed; then slots, `loop()` and JSON from the slots. Source for old code: `docs/temp/CAN2WLED/full_2026-12-23/`.
 3. Settings page: slot instead of preset (the formula is done).
 4. Effects: small test of restart and self switch-off on a board, then the first styles.
 5. Move the filter into `CAN2WLED.cpp` without declaring constants twice (use `TWAI_STD_ID_MASK` / `TWAI_EXT_ID_MASK`).
