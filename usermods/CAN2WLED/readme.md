@@ -84,12 +84,45 @@ start and after saving the settings, all rules begin as "not matching".
 
 ### The JSON of a rule
 
-Create a preset with "API command" and enter the JSON there, for example `{"tt":0,"seg":[{"id":8,"on":true}]}`. The usermod
-only uses the preset slot as storage: it applies the JSON like a JSON API call and does not load the preset, so a running
-playlist normally goes on. The JSON is limited to 512 characters (see Build options). Presets saved with "Use current state"
-are usually longer. A rule does nothing if its slot is empty or the JSON is too long; so far only a debug build reports this.
+The usermod only uses the preset slot as storage: it applies the JSON like a JSON API call and does not load the preset,
+so a running playlist normally goes on. Changes made by rules are not sent to other WLED devices.
 
-Changes made by rules are not sent to other WLED devices.
+A rule changes segments that already exist. Create them once in a layout preset, then switch them on and off with
+short signal presets. (This guide is based on WLED's code and has not been tried on a board with this usermod yet.)
+
+**1. Layout preset.** Set up all segments, including those for the signals (e.g. brake left and right), with their LEDs,
+effect and color. Switch the signal segments off and unselect them, so that changes in the interface don't affect them.
+Save this as a preset with "Save segment bounds" checked, and enter its number in the LED settings under "Apply preset ...
+at boot". Where segments share LEDs, the one with the higher ID is drawn on top.
+
+**2. Segment IDs.** IDs count from 0. The interface shows a segment's name instead of its number once it has one; the `id` of
+each segment is in `http://<your WLED's address>/json/state`.
+
+**3. Signal presets.** Create a preset, uncheck "Use current state" and enter the JSON under "API command". It should contain
+only what changes. "On" and "off" are two presets, for example with the brake segments 8 and 9:
+
+```json
+{"tt":0,"seg":[{"id":8,"on":true},{"id":9,"on":true}]}
+```
+
+```json
+{"tt":0,"seg":[{"id":8,"on":false},{"id":9,"on":false}]}
+```
+
+`"tt":0` switches without a fade. Other segment values can be changed too, e.g. `fx` (effect), `col` (colors) or `bri`
+(brightness), see the [JSON API](https://kno.wled.ge/interfaces/json-api/).
+
+**4. Test and use.** Run the presets by hand first. Then enter their numbers in the rules.
+
+Please note:
+
+- Always give the `id`. Without it, the position in the list counts.
+- Don't use `start`, `stop` or `len` in signal presets. `"stop":0` deletes the segment.
+- A rule cannot switch on a segment that does not exist, so the layout preset has to run first.
+- Don't save signal presets with "Use current state": they would contain all segments and are usually too long.
+- The JSON is limited to 512 characters (see Build options). A rule does nothing if its slot is empty or the JSON is too long;
+  so far only a debug build reports this.
+- After a preset is changed, the usermod reads the JSON again by itself.
 
 ### Example: brake light on and off
 
