@@ -432,7 +432,7 @@
 		</select><br>
 		UTC offset: <input name="if:ntp:offset" type="number" min="-65500" max="65500" required> seconds (max. 18 hours)<br>
 		Current local time is <span class="times">unknown</span>.<br>
-		Latitude: <select id="LTR"><option value="N">N</option><option value="S">S</option></select><input name="if:ntp:lt" type="number" class="xl" min="0" max="66.6" step="0.01"><br>
+		Latitude: <select id="LTR"><option value="N">N</option><option value="S">S</option></select><input name="if:ntp:lt" type="number" class="xl" min="0" max="90" step="0.01"><br>
 		Longitude: <select id="LNR"><option value="E">E</option><option value="W">W</option></select><input name="if:ntp:ln" type="number" class="xl" min="0" max="180" step="0.01"><br>
 		<button type="button" id="locbtn" onclick="getLatLon()">Get location</button>
 		<div><i>(opens new tab, only works in browser)</i></div>
