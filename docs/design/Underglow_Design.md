@@ -228,7 +228,12 @@ The rest of this section up to "Hardware filter" is **[proposed]**. "Slot" alway
 | `loop()` | WLED's main task | watched IDs (reading), rules, actions |
 | `readFromConfig()` | main task at boot, **web server task** when settings are saved | rules; watched IDs only while the controller is stopped |
 
-So there are two places where data has to be protected: interrupt ↔ `loop()`, and settings ↔ `loop()`.
+So two things have to be protected, both without a lock of our own:
+
+- **Interrupt <-> `loop()`:** the version counter of each watched ID (see below).
+- **Settings <-> `loop()`** [decided]: WLED's JSON lock (`requestJSONBufferLock()`). WLED always holds it while it calls `readFromConfig()`, so `loop()`
+  only has to take it before it uses the rules. `addToConfig()` is also called with this lock held, and `appendConfigData()` runs in the same task
+  as saving, so they need nothing more.
 
 ### Data structures
 
@@ -253,7 +258,6 @@ struct CanRule {
 
 WatchedId watchedIds[MAX_RULES];        // worst case: every rule has its own ID
 uint8_t   watchedCount;
-SemaphoreHandle_t rulesLock;            // mutex: settings <-> loop()
 bool          reloadActions;            // set when settings were read
 unsigned long actionsTime;              // presetsModifiedTime when the slots were read
 ```
@@ -271,12 +275,11 @@ unsigned long actionsTime;              // presetsModifiedTime when the slots we
                                    watchedIds[]               version counter, no lock
                                         |
                                loop()   v                     main task
-                                 new version? -> copy -> rules with this ID, in rule order
-                                 false -> true? -> JSON memory free? -> deserializeState(action)
-                                                          no -> same check again in the next pass
+                                 new version? -> JSON lock (busy: next pass) -> copy -> rules with this ID, in rule order
+                                 false -> true? -> deserializeState(action)
 
  presets.json --(start, or presets changed)--> loop(): action texts in memory
- settings page --(readFromConfig, web server task)--> rules     rulesLock
+ settings page --(readFromConfig, web server task)--> rules     JSON lock
 ```
 
 ### Interrupt -> loop()
@@ -305,42 +308,41 @@ if (version != before) -> next ID                          // overwritten while 
 
 ### loop(): evaluate and apply
 
-1. Usermod off or controller not running: return.
-2. Settings or presets have changed: read the slots again (see below).
-3. Take `rulesLock` without waiting; if it's taken, return and continue in the next pass.
-4. For each watched ID with a new message: copy it and evaluate its rules.
-   - No rule changes from false to true: store the results and `seenVersion`. This is the normal case and needs no JSON memory.
-   - Otherwise: store **nothing** and remember that something has to be applied.
-5. If something has to be applied: release `rulesLock`, get the JSON memory (`requestJSONBufferLock()`), take `rulesLock` again and repeat step 4;
-   this time apply the JSON of each rule that fires, and store the results. JSON memory not available: the next pass starts again at 1.
+1. No watched ID with a new message, and no slots to read: return. This check is only a hint, made without the lock.
+2. `requestJSONBufferLock()`. If it fails, return and try again in the next pass.
+3. Usermod off or controller not running: release the lock and return.
+4. Settings or presets have changed: read the slots again (see below).
+5. For each watched ID with a new message: copy it, store `seenVersion`, evaluate its rules in rule order and store the results. A rule that changes
+   from false to true applies its JSON right away.
+6. `releaseJSONBufferLock()`.
 
-- This way no list of waiting rules is needed, and the newest message always decides. With a list, an old "brake off" could be applied after a newer
-  "brake on".
-- **Order of the locks: always JSON memory first, then `rulesLock`.** Saving settings does the same, because WLED holds the JSON memory while it calls
-  `readFromConfig()`. In the opposite order, both could wait for each other.
-- WLED waits up to 250 ms for the JSON memory; LEDs stand still for that time. It should be rare: only while a web request is being handled.
-- A signal that comes and goes while the JSON memory is busy is missed.
-- The JSON is applied with `CALL_MODE_NO_NOTIFY`, so that signals aren't sent to other WLED devices. [open] Or should they be?
+- No list of waiting rules is needed: while the lock is busy nothing is evaluated, and afterwards the newest message decides.
+- A signal that comes and goes while the lock is busy is missed.
+- The JSON is applied with `CALL_MODE_NO_NOTIFY`, so that signals aren't sent to other WLED devices [decided]: these can use their own CAN2WLED.
+- **Disadvantage:** `requestJSONBufferLock()` waits up to 250 ms if the lock is taken, and `loop()` stands still for that time. Any new message during a
+  web request is enough, e.g. with the WLED page open in the car. Measure on a board whether the LEDs really stall. If so, propose an optional
+  waiting time for `requestJSONBufferLock()` to WLED (default 250 ms, CAN2WLED uses 0).
+- Debug builds print two lines each time the lock is used, so there is a lot of output with many messages.
 
 ### Settings -> loop()
 
-`readFromConfig()` stops the controller, takes `rulesLock` (waits at most 500 ms, otherwise keeps the old settings), replaces the rules, sets
-`reloadActions`, builds `watchedIds`, releases the lock and starts the controller. All rules begin with false again.
+`readFromConfig()` stops the controller (so the interrupt can't write), replaces the rules, sets `reloadActions`, builds `watchedIds` and starts the
+controller. WLED holds the JSON lock for all of this. All rules begin with false again.
 
 ### Reading the slots
 
-- In `loop()`, not in `setup()`: when `reloadActions` is set or `presetsModifiedTime` differs from `actionsTime`. It needs the JSON memory and
-  reads the file, so it isn't done while a signal is waiting.
+- In `loop()`, not in `setup()`: when `reloadActions` is set or `presetsModifiedTime` differs from `actionsTime`. It uses the
+  JSON memory, which `loop()` has locked at that point.
 - Each used slot is read with `readObjectFromFileUsingId()`, name and quick load label are removed, and the rest is kept as text (`p_malloc()`: PSRAM if
   the board has it).
 - A rule whose slot is empty or too long doesn't run; the settings page says so, like for an invalid formula.
-- [open] Maximum length of an action. Proposed: 1024 characters. The turn signal example has about 100, and it limits memory to 32 KB if all 32 rules
-  use it fully (16 KB for 16 rules without PSRAM).
+- Maximum length of an action [decided]: 512 characters, can be changed with the build flag `-D CAN2WLED_MAX_JSON_LEN=...` (name [proposed]).
+  The turn signal example has about 100.
 - `presetsModifiedTime` counts in seconds: a preset saved twice in the same second may be read only once.
 
 ### Memory (worst case)
 
-Every rule has its own ID, a formula of 128 characters and a JSON text of 1024 characters:
+Every rule has its own ID, a formula of 128 characters and a JSON text of 512 characters (the default):
 
 | Data | Per rule | 32 rules, with PSRAM | 16 rules, without PSRAM |
 |---|---|---|---|
@@ -348,8 +350,8 @@ Every rule has its own ID, a formula of 128 characters and a JSON text of 1024 c
 | Rules | 100 bytes | 3.1 KB DRAM | 1.6 KB DRAM |
 | Formula texts | 144 bytes | 4.5 KB DRAM | 2.3 KB DRAM |
 | Translated formulas | up to 432 bytes | 13.5 KB DRAM | 6.8 KB DRAM |
-| JSON texts | 1028 bytes | 32.1 KB **PSRAM** | 16.1 KB DRAM |
-| **DRAM in total** | | **22 KB** | **27 KB** |
+| JSON texts | 516 bytes | 16.1 KB **PSRAM** | 8.1 KB DRAM |
+| **DRAM in total** | | **22 KB** | **19 KB** |
 
 - Calculated from the code and this proposal, not measured on a board. The largest translated formula (429 bytes) was measured on the PC with
   `.1+.1+.1...`, the most wasteful formula found.
@@ -358,7 +360,8 @@ Every rule has its own ID, a formula of 128 characters and a JSON text of 1024 c
 
 ### Still to decide
 
-- [open] No message for a longer time (car switched off while braking): the last state stays. Proposed: leave it, and solve it together with light sleep.
+- No message for a longer time (car switched off while braking): the last state stays; to be solved together with light sleep [decided].
+- [open] Do the LEDs stall while `loop()` waits for the JSON lock? Measure on a board (see above).
 - [open] Pass duration with all rules firing at once: measure on both boards.
 
 No longer needed: list of waiting presets, queue length option.
