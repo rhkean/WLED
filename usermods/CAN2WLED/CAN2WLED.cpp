@@ -12,8 +12,8 @@
  * the car's bus.
  *
  * Config keys (cfg.json "um" -> "CAN2WLED"): br bitrate, pin [RX, TX], ext extended IDs allowed, rules
- * (array) with n name, ps preset, ex extended ID, id ID, dm data mask, dv data value (hex strings; dm/dv: 2 digits per byte,
- * spaces ignored).
+ * (array) with n name, ps preset, ex extended ID, id ID, rf RaceChrono formula, and depending on rf: eq formula, or
+ * dm data mask and dv data value (hex strings; dm/dv: 2 digits per byte, spaces ignored).
  * The settings page names the rule fields CAN2WLED:rules:<index>:<key>. Saved through /json/cfg (fJ()), they arrive
  * as the rules array; saved through the settings form (set.cpp), as an object with "<index>:<key>" keys, because the
  * form handler splits off only one level. readFromConfig() accepts both.
@@ -22,13 +22,14 @@
 #include "soc/soc_caps.h"
 #include "esp_twai.h"
 #include "esp_twai_onchip.h"
+#include "can_equation.h"
 #include "can_filter.h"
 #include "settings_js.h"   // generated from settings.js by settings_js.py
 
 static_assert(SOC_TWAI_SUPPORTED, "CAN2WLED needs a chip with a TWAI (CAN) controller");
 
 static constexpr uint8_t  MAX_RULES        = 32;      // rules per board
-static constexpr uint8_t  CAN_DATA_LEN     = 8;       // classic CAN: at most 8 data bytes
+static constexpr uint8_t  CAN_DATA_LEN     = CanEquation::MAX_FRAME_LEN;
 static constexpr uint32_t MAX_STD_ID       = 0x7FF;
 static constexpr uint32_t MAX_EXT_ID       = 0x1FFFFFFF;
 static constexpr uint32_t DEFAULT_BITRATE  = 500000;
@@ -42,7 +43,13 @@ struct CanRule {
   uint8_t  dataValue[CAN_DATA_LEN] = {0};
   uint8_t  preset = 0;      // 0 = rule unused
   bool     ext = false;     // extended 29-bit ID
+  bool     useFormula = false;   // true: the formula decides (result > 0) instead of dataMask and dataValue
+  String   formula;         // text in RaceChrono syntax
+  CanEquation equation;     // the translated formula; empty if the formula is not valid
   char     name[RULE_NAME_LEN + 1] = ""; // what the rule is for, e.g. "Turn signal left on"
+
+  // can this rule ever match? not if it is off, its ID is too large or its formula is not valid
+  bool isUsable() const { return preset && id <= (ext ? MAX_EXT_ID : MAX_STD_ID) && !(useFormula && equation.error()); }
 };
 
 class CAN2WLED : public Usermod {
@@ -90,7 +97,7 @@ esp_err_t CAN2WLED::setFilter() {
   size_t idCount = 0, extCount = 0;
   for (uint8_t i = 0; i < ruleCount; i++) {
     const CanRule &rule = rules[i];
-    if (!rule.preset || rule.id > (rule.ext ? MAX_EXT_ID : MAX_STD_ID)) continue;   // rule unused or ID too large
+    if (!rule.isUsable()) continue;
     ids[idCount++] = rule.id;
     if (rule.ext) extCount++;
   }
@@ -187,6 +194,8 @@ void CAN2WLED::addToConfig(JsonObject &root) {
     ruleJson["ps"] = rule.preset;
     ruleJson["ex"] = rule.ext;
     snprintf_P(text, sizeof(text), PSTR("%lX"), (unsigned long)rule.id); ruleJson["id"] = text;
+    ruleJson["rf"] = rule.useFormula;
+    if (rule.useFormula) { ruleJson["eq"] = rule.formula; continue; }
     formatHexBytes(rule.dataMask, CAN_DATA_LEN, text);  ruleJson["dm"] = text;
     formatHexBytes(rule.dataValue, CAN_DATA_LEN, text); ruleJson["dv"] = text;
   }
@@ -202,6 +211,15 @@ template<typename Get> void CAN2WLED::readRule(Get get) {
   getJsonValue(get("ps"), rule.preset, (uint8_t)0);
   rule.ext = ext;
   rule.id = strtoul(get("id") | "0", nullptr, 16);
+  getJsonValue(get("rf"), rule.useFormula, false);
+  if (rule.useFormula) {
+    const char *formula = get("eq") | "";
+    if (strnlen(formula, CanEquation::MAX_TEXT_LEN + 1) <= CanEquation::MAX_TEXT_LEN) rule.formula = formula;   // too long: stays empty, which is not valid either
+    if (!rule.equation.compile(rule.formula.c_str())) {
+      DEBUG_PRINTF_P(PSTR("CAN2WLED: rule %u: %s at character %u\n"), (unsigned)ruleCount, rule.equation.error(), (unsigned)rule.equation.errorPos() + 1);
+    }
+    return;
+  }
   String hex = get("dm") | "";
   hex.replace(" ", "");
   parseHexBytes(hex.c_str(), rule.dataMask, CAN_DATA_LEN);   // missing bytes stay 0
@@ -244,7 +262,13 @@ bool CAN2WLED::readFromConfig(JsonObject &root) {
 
 // Settings page: send settings.js (minified during the build), which completes the page's CAN2WLED section
 void CAN2WLED::appendConfigData(Print &settingsScript) {
-  settingsScript.printf_P(PSTR("const canMaxRules = %u, canNameLength = %u;\n"), (unsigned)MAX_RULES, (unsigned)RULE_NAME_LEN);
+  settingsScript.printf_P(PSTR("const canMaxRules = %u, canNameLength = %u, canFormulaLength = %u, canFormulaErrors = {"),
+                          (unsigned)MAX_RULES, (unsigned)RULE_NAME_LEN, (unsigned)CanEquation::MAX_TEXT_LEN);
+  for (uint8_t i = 0; i < ruleCount; i++) {   // rule index: message; the messages are fixed texts without quotes
+    const CanEquation &equation = rules[i].equation;
+    if (equation.error()) settingsScript.printf_P(PSTR("%u:'%s (character %u)',"), (unsigned)i, equation.error(), (unsigned)equation.errorPos() + 1);
+  }
+  settingsScript.print("};\n");
   settingsScript.print(FPSTR(CAN2WLED_settings_js));
 }
 

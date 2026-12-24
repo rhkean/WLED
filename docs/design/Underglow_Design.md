@@ -182,8 +182,9 @@ begins as false. "Off" needs its own rule, except for turn signals (the effect e
 
 ### Equations
 
-Syntax as in RaceChrono [decided]: https://racechrono.com/support/equations. An equation replaces the data mask and data value. Bytes are
-`A` to `H`, the whole message is `raw`; a result other than 0 is true.
+Syntax as in RaceChrono [decided]: https://racechrono.com/support/equations. Per rule, the checkbox "RaceChrono Formula" replaces the data mask
+and data value with a formula [decided]. Bytes are `A` to `H`, the whole message is `raw`. The rule runs when the result is greater than 0, not when it's
+0 or less [decided]; inside a formula everything but 0 is true, as in C (`&&`, `||`, `!`, `if`).
 
 [proposed]
 - Everything from "Basics", "Operators", "Variables and constants" and "Basic functions"; not `device()` and `channel()`.
@@ -232,10 +233,10 @@ No longer needed: list of waiting presets, queue length option.
   (self-test without a bus): 0 errors, at most 11.3 ms.
 - Explanation and results: `docs/temp/CAN2WLED/filter/can_filter.md`. A learning scan of the bus is only a future idea.
 
-### Settings (committed; rules still in the old form)
+### Settings (first version committed; preset not yet replaced by the slot)
 
 `enabled`, `br` bitrate, `pin` [RX, TX], `ext` allow extended IDs, `rules` with `n` name, `ps` preset, `ex` extended, `id`, `dm` data mask,
-`dv` data value. The equation will replace `dm`/`dv`; `ps` becomes the slot number.
+`dv` data value, or with `rf` (RaceChrono Formula) `eq` formula. `ps` becomes the slot number.
 - `ext` off: extended rules are deleted; the page asks first. Usermod disabled: controls greyed out, pins released.
 - The controller only listens, it never sends or acknowledges.
 - `settings.js` is readable; `settings_js.py` minifies it during the build. Maintainers don't have to do anything.
@@ -288,13 +289,15 @@ Light sleep, data pins low while sleeping, wake by the WUP signal (wake-up patte
 
 ## 10. Next steps
 
-1. Equation engine: first version as a separate file with a PC test, for review [proposed].
+1. Equation engine: done, in the usermod (`can_equation.*`). Tests and board timing: `docs/temp/CAN2WLED/equation/`.
 2. Final data structures; then slots, `loop()` and JSON from the slots. Source for old code: `docs/temp/CAN2WLED/full_2026-12-23/`.
-3. Settings page: equation and slot instead of mask, value and preset.
+3. Settings page: slot instead of preset (the formula is done).
 4. Effects: small test of restart and self switch-off on a board, then the first styles.
 5. Move the filter into `CAN2WLED.cpp` without declaring constants twice (use `TWAI_STD_ID_MASK` / `TWAI_EXT_ID_MASK`).
 6. Correct `readme.md` before publishing: it still describes the old full version.
 7. Test in the car. Light sleep.
+8. TODO, only after the simple true/false rules are complete: use the value of an equation in the JSON, e.g. more brake pressure = brighter
+   red. [open] How the JSON refers to the value, and when it's applied again (now a rule only fires when it changes from false to true).
 
 [open] Pin numbers of the board: LED outputs, CAN RX/TX, the two TPS1HC120-Q1 enable inputs. WLED on the S3 drives 4 LED outputs through RMT and up to 8 more through the parallel (LCD) output, so 6 to 8 outputs fit.
 

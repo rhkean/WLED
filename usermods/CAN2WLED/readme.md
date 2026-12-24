@@ -60,13 +60,20 @@ Each rule:
 | `ps` | preset to run; 0 = rule off |
 | `ex` | extended 29-bit ID (unchecked = standard 11-bit ID); only if extended IDs are allowed |
 | `id` | message ID, hex: up to `7FF` (standard) or `1FFFFFFF` (extended) |
+| `rf` | "RaceChrono Formula": use a formula instead of data mask and data value |
+| `eq` | the formula, up to 128 characters (only with `rf`) |
 | `dm` | data mask, up to 8 hex bytes: 1 bits are compared, 0 bits are ignored |
 | `dv` | data value, up to 8 hex bytes: the value the masked bits must have |
 
 `dm` and `dv` take 2 hex digits per byte, spaces are allowed but not required (`00 20 00 00` = `00200000`); missing
 bytes are 0. They are stored without spaces.
 
-A rule matches a frame when the ID and its format are the same and for every data byte
+With "RaceChrono Formula", a rule matches when the ID and its format are the same and the result of the formula is greater
+than 0. The syntax is that of [RaceChrono](https://racechrono.com/support/equations), without `device()` and `channel()`:
+`A` to `H` are the data bytes, for example `G & 4` or `(G & 4) == 0`. If a frame is too short for a byte the formula reads,
+the rule does not match. A rule with an invalid formula is off, and the settings page shows the error.
+
+Without a formula, a rule matches a frame when the ID and its format are the same and for every data byte
 `(frame byte AND dm) == (dv AND dm)`. A data byte that the frame does not carry only matches where its mask is 0.
 
 Rules are edge-triggered: cars repeat most messages every 10 to 100 ms, so a rule runs its preset only when a frame
