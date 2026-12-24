@@ -1,8 +1,8 @@
 ; CAN2WLED build examples (ESP32 chips with a TWAI controller)
 ;
-; Options (optional: without them the defaults apply; to override, add e.g. -D CAN2WLED_QUEUE_LEN=32 to build_flags)
+; Options (optional: without them the defaults apply; to override, add e.g. -D CAN2WLED_MAX_JSON_LEN=256 to build_flags)
 ; -------
-; CAN2WLED_QUEUE_LEN - matched presets waiting to be applied (default 16)
+; CAN2WLED_MAX_JSON_LEN - maximum length of a rule's JSON, in characters (default 512)
 
 [env:esp32dev_CAN2WLED]
 extends = env:esp32dev

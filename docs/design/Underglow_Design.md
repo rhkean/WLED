@@ -5,14 +5,36 @@ Status: 2026-12-24. Paths starting with `docs/temp/` are local and not part of t
 Labels: **[decided]** by the user · **[proposed]** by Claude, not confirmed · **[open]** still to decide or measure.
 Unless it says "tested", statements about WLED come from reading the code and were not tried on a board.
 
+## Paused (2026-12-24)
+
+Paused until the user has redesigned the custom board: the KiCad version with the TCAN3403 transceiver was lost and was never on GitHub.
+The last saved version (`kicad_ESP32-S3_WLED_UnderGlow_Hat`, June 14, 2026) still has the TCAN4550, a CAN controller connected over SPI. CAN2WLED needs a
+plain transceiver on the ESP32's own CAN controller, so the new board has to connect TX and RX of the transceiver to two GPIOs.
+
+| | State |
+|---|---|
+| Settings, formulas, hardware filter | done; formulas and filter tested on the PC and on boards |
+| Interrupt, `loop()`, slots, applying the JSON (`CAN2WLED.cpp`) | written, **never compiled for a board, not tested** |
+| Rules and message storage (`can_rule.*`) | tested on the PC only |
+| Effects, relays, layout preset, light sleep | not started |
+| Recorder for the car (ESP32RET for the S3, with SavvyCAN on the laptop) | builds; not flashed, not tested; its pins are placeholders. Not part of this repo |
+
+To continue, in this order:
+
+1. Get the CAN pins of the new board (RX, TX, and standby if it's connected).
+2. Build CAN2WLED for the classic ESP32 and the S3 and fix what the compiler finds. This doesn't need the new board.
+3. Test on a board: message to `loop()` to JSON, and whether the LEDs stall during web requests (section 6).
+4. Set the recorder's pins, record in the car, confirm the signal table (section 5), and replay the recording through the rules on the PC.
+5. Go on with section 10.
+
 ## 1. Goal
 
-Messages on the car's CAN bus control WLED: turn signals, brake, reverse, doors. Built for the user's 2022+ BRZ, but to be
+Messages on the car's CAN bus control WLED: turn signals, brake, reverse, doors. Built for the user's 2024 GR86, but to be
 published as open source, so nothing car-specific is fixed in the code.
 
 | Part | Job | Status |
 |---|---|---|
-| `CAN2WLED` usermod | receives messages, evaluates rules, applies JSON; later light sleep | settings, startup and formulas done; rules don't run yet |
+| `CAN2WLED` usermod | receives messages, evaluates rules, applies JSON; later light sleep | settings, startup and formulas done; running the rules is written, but not built or tested |
 | `user_fx` usermod | our own turn signal effects | nothing written |
 | `multi_relay` usermod (exists in WLED) | switches the power of underglow/grille (high-side switch + Bosch relay) and interior (high-side switch) | not tried |
 | Presets | layout (boot preset), looks, and the JSON of the rules | nothing written |
@@ -194,7 +216,7 @@ and data value with a formula [decided]. Bytes are `A` to `H`, the whole message
 - Message too short for a byte that's used: false. `NaN`: false. Max. 128 characters.
 - Precedence as in C: `G & 4 == 0` means `G & (4 == 0)`; correct is `(G & 4) == 0`.
 
-### Signals for the BRZ
+### Signals for the GR86
 
 All still to be confirmed in the car. Bytes in the sources count from 0 (byte 4 = `E`).
 
@@ -218,7 +240,8 @@ Sample IDs: `docs/temp/CAN2WLED/can_ids_ft86_gen2.csv`, downloaded sources in `d
 3. **`loop()`** [decided]: makes one copy of each new message and evaluates all rules with that ID against the same copy, in rule order.
 4. A rule that changes from false to true applies its JSON.
 
-The rest of this section up to "Hardware filter" is **[proposed]**. "Slot" always means a preset slot; the entry for an ID is a "watched ID".
+The code for this section is written, but not yet built or tested on a board. The rest of this section up to "Hardware filter" is **[proposed]**
+unless marked otherwise. "Slot" always means a preset slot; the entry for an ID is a "watched ID".
 
 ### Who runs when
 
@@ -335,7 +358,7 @@ controller. WLED holds the JSON lock for all of this. All rules begin with false
   JSON memory, which `loop()` has locked at that point.
 - Each used slot is read with `readObjectFromFileUsingId()`, name and quick load label are removed, and the rest is kept as text (`p_malloc()`: PSRAM if
   the board has it).
-- A rule whose slot is empty or too long doesn't run; the settings page says so, like for an invalid formula.
+- A rule whose slot is empty or too long doesn't run. The settings page should say so, like for an invalid formula (not done yet; now only in debug output).
 - Maximum length of an action [decided]: 512 characters, can be changed with the build flag `-D CAN2WLED_MAX_JSON_LEN=...` (name [proposed]).
   The turn signal example has about 100.
 - `presetsModifiedTime` counts in seconds: a preset saved twice in the same second may be read only once.
@@ -433,14 +456,23 @@ Light sleep, data pins low while sleeping, wake by the WUP signal (wake-up patte
 ## 10. Next steps
 
 1. Equation engine: done, in the usermod (`can_equation.*`). Tests and board timing: `docs/temp/CAN2WLED/equation/`.
-2. Data structures and data flow: proposal in section 6, to be confirmed; then slots, `loop()` and JSON from the slots. Source for old code: `docs/temp/CAN2WLED/full_2026-12-23/`.
-3. Settings page: slot instead of preset (the formula is done).
+2. Data flow, `loop()` and JSON from the slots (section 6): written, PC test of `can_rule.*` in `docs/temp/CAN2WLED/rule/`. Next: build, then test on boards.
+3. Settings page: slot instead of preset, message for empty or too long slots (the formula is done).
 4. Effects: small test of restart and self switch-off on a board, then the first styles.
-5. Move the filter into `CAN2WLED.cpp` without declaring constants twice (use `TWAI_STD_ID_MASK` / `TWAI_EXT_ID_MASK`).
-6. Correct `readme.md` before publishing: it still describes the old full version.
+5. The filter stays in its own file, but shares its ID constants with `can_rule.h`, so that nothing is declared twice.
+6. `readme.md`: corrected on 2026-12-24 to match the code; check it again after the board tests and before publishing.
 7. Test in the car. Light sleep.
 8. TODO, only after the simple true/false rules are complete: use the value of an equation in the JSON, e.g. more brake pressure = brighter
-   red. [open] How the JSON refers to the value, and when it's applied again (now a rule only fires when it changes from false to true).
+   red. All of this is [proposed] or [open]:
+   - `CanEquation::evaluate()` already returns the number and whether it's an integer or a real number, so the engine doesn't change. `int(...)` in
+     the formula makes an integer. The value is handled in `can_rule.*`, next to `matches()`.
+   - Each rule needs a setting: run on true, or pass the value.
+   - Placeholder in the JSON, e.g. `{"bri":"%d"}`. It must be in quotes, because WLED's editor refuses invalid JSON. WLED accepts numbers as text for
+     `bri`, `sx` and `ix`, among others; colours must be checked.
+   - The usermod replaces the placeholder itself. Text from a preset is never used as a `printf()` format, because a wrong placeholder could crash
+     the board.
+   - [open] When is it applied? Now a rule only fires when it changes from false to true. A value must be applied each time it changes, possibly
+     with a limit, e.g. 10 times per second.
 
 [open] Pin numbers of the board: LED outputs, CAN RX/TX, the two TPS1HC120-Q1 enable inputs. WLED on the S3 drives 4 LED outputs through RMT and up to 8 more through the parallel (LCD) output, so 6 to 8 outputs fit.
 

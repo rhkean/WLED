@@ -1,8 +1,14 @@
 /*
  * CAN2WLED usermod
  *
- * Listens on the ESP32 TWAI (CAN) controller, to run a preset when a received frame matches a rule.
- * So far: settings, and starting and stopping the controller. Received frames are not evaluated yet.
+ * Listens on the ESP32 TWAI (CAN) controller, and applies the JSON of a preset slot when a received frame matches a rule.
+ *
+ * The RX interrupt only stores the latest frame of each ID the rules use. loop() evaluates the rules, and applies the
+ * JSON of each rule that changed from "not matching" to "matching". The preset slot only stores the JSON: it is read into
+ * memory once and applied like a JSON API call, so the preset itself is not loaded.
+ *
+ * WLED calls readFromConfig() (from the web server's task when settings are saved) with the JSON buffer locked. loop()
+ * locks it too before it uses the rules, so the rules need no lock of their own.
  *
  * The controller's acceptance filter is set from the rule IDs each time the bus starts (at boot and when settings are
  * saved), so that frames no rule needs cause as few interrupts as possible. The driver's filter only passes one ID
@@ -22,8 +28,8 @@
 #include "soc/soc_caps.h"
 #include "esp_twai.h"
 #include "esp_twai_onchip.h"
-#include "can_equation.h"
 #include "can_filter.h"
+#include "can_rule.h"
 #include "settings_js.h"   // generated from settings.js by settings_js.py
 
 static_assert(SOC_TWAI_SUPPORTED, "CAN2WLED needs a chip with a TWAI (CAN) controller");
@@ -33,28 +39,11 @@ static constexpr uint8_t  MAX_RULES        = 32;      // rules per board
 #else
 static constexpr uint8_t  MAX_RULES        = 16;      // fewer without PSRAM, to save DRAM
 #endif
-static constexpr uint8_t  CAN_DATA_LEN     = CanEquation::MAX_FRAME_LEN;
-static constexpr uint32_t MAX_STD_ID       = 0x7FF;
-static constexpr uint32_t MAX_EXT_ID       = 0x1FFFFFFF;
+#ifndef CAN2WLED_MAX_JSON_LEN
+  #define CAN2WLED_MAX_JSON_LEN 512   // max characters of a rule's JSON; optional build flag
+#endif
 static constexpr uint32_t DEFAULT_BITRATE  = 500000;
-static constexpr size_t   RULE_NAME_LEN    = 32;      // max characters of a rule name, as for preset names (index.js)
 static constexpr size_t   HEX_TEXT_LEN     = 2 * CAN_DATA_LEN + 1; // "0020...00" + terminator
-
-// one CAN frame -> preset rule
-struct CanRule {
-  uint32_t id = 0;          // an ID too large for its format never matches
-  uint8_t  dataMask[CAN_DATA_LEN] = {0};
-  uint8_t  dataValue[CAN_DATA_LEN] = {0};
-  uint8_t  preset = 0;      // 0 = rule unused
-  bool     ext = false;     // extended 29-bit ID
-  bool     useFormula = false;   // true: the formula decides (result > 0) instead of dataMask and dataValue
-  String   formula;         // text in RaceChrono syntax
-  CanEquation equation;     // the translated formula; empty if the formula is not valid
-  char     name[RULE_NAME_LEN + 1] = ""; // what the rule is for, e.g. "Turn signal left on"
-
-  // can this rule ever match? not if it is off, its ID is too large or its formula is not valid
-  bool isUsable() const { return preset && id <= (ext ? MAX_EXT_ID : MAX_STD_ID) && !(useFormula && equation.error()); }
-};
 
 class CAN2WLED : public Usermod {
   private:
@@ -67,14 +56,25 @@ class CAN2WLED : public Usermod {
     CanRule rules[MAX_RULES];
     uint8_t ruleCount = 0;   // rules in use: rules[0..ruleCount-1]
 
+    WatchedId watchedIds[MAX_RULES];   // the different IDs of the rules
+    uint8_t watchedCount = 0;
+    bool reloadActions = true;         // the rules have changed: read their JSON again
+    unsigned long actionsTime = 0;     // presetsModifiedTime when the JSON was read
+
     twai_node_handle_t node = nullptr;
 
     static const char _name[];
 
     static bool onRxDone(twai_node_handle_t handle, const twai_rx_done_event_data_t *event, void *context);
+    void watchIds();
     esp_err_t setFilter();
     bool start();
     void stop();
+
+    bool actionsOutdated() const { return reloadActions || actionsTime != presetsModifiedTime; }
+    bool hasNewFrame() const;
+    void readActions();
+    void evaluateRules(uint8_t watched, const uint8_t *data, uint8_t len);
 
     template<typename Get> void readRule(Get get);
 
@@ -90,9 +90,42 @@ class CAN2WLED : public Usermod {
 
 const char CAN2WLED::_name[] PROGMEM = "CAN2WLED";
 
-// RX interrupt callback; returns true when a higher-priority task was woken (FreeRTOS ISR convention)
-bool CAN2WLED::onRxDone(twai_node_handle_t, const twai_rx_done_event_data_t *, void *) {
+// RX interrupt callback: store the frame if a rule uses its ID. Returns false: no task was woken (FreeRTOS ISR convention)
+bool CAN2WLED::onRxDone(twai_node_handle_t handle, const twai_rx_done_event_data_t *, void *context) {
+  CAN2WLED *self = static_cast<CAN2WLED*>(context);
+  uint32_t data[2] = {0};
+  static_assert(sizeof(data) == CAN_DATA_LEN, "a frame must fit");
+  twai_frame_t frame = {};
+  frame.buffer = reinterpret_cast<uint8_t*>(data);
+  frame.buffer_len = sizeof(data);
+  if (twai_node_receive_from_isr(handle, &frame) != ESP_OK) return false;
+  if (frame.header.rtr) return false;   // remote frames carry no data
+  const uint32_t id = frame.header.id | (frame.header.ide ? EXT_ID_FLAG : 0);
+  for (uint8_t i = 0; i < self->watchedCount; i++) {
+    if (self->watchedIds[i].id != id) continue;
+    self->watchedIds[i].store(data, min((uint32_t)frame.header.dlc, (uint32_t)CAN_DATA_LEN));   // a length code above 8 also means 8 bytes
+    break;
+  }
   return false;
+}
+
+// make the list of IDs for the interrupt; rules with the same ID share an entry. Only while the controller is stopped
+void CAN2WLED::watchIds() {
+  watchedCount = 0;
+  for (uint8_t i = 0; i < ruleCount; i++) {
+    CanRule &rule = rules[i];
+    rule.watched = NOT_WATCHED;
+    if (!rule.isUsable()) continue;
+    const uint32_t id = rule.id | (rule.ext ? EXT_ID_FLAG : 0);
+    uint8_t index = 0;
+    while (index < watchedCount && watchedIds[index].id != id) index++;
+    if (index == watchedCount) {
+      WatchedId &entry = watchedIds[watchedCount++];
+      entry.id = id;
+      entry.seenVersion = entry.version.load();   // forget old frames
+    }
+    rule.watched = index;
+  }
 }
 
 // let the TWAI hardware drop frames that no rule needs; only possible while the node is stopped
@@ -138,6 +171,7 @@ bool CAN2WLED::start() {
     twai_event_callbacks_t callbacks = {};
     callbacks.on_rx_done = onRxDone;
     err = twai_node_register_event_callbacks(node, &callbacks, this);
+    watchIds();
     if (err == ESP_OK) err = setFilter();
     if (err == ESP_OK) err = twai_node_enable(node);
     if (err != ESP_OK) { twai_node_delete(node); node = nullptr; }
@@ -167,7 +201,68 @@ void CAN2WLED::setup() {
   initDone = true;
 }
 
+// is there a frame that has not been evaluated yet?
+bool CAN2WLED::hasNewFrame() const {
+  for (uint8_t i = 0; i < watchedCount; i++) if (watchedIds[i].hasNew()) return true;
+  return false;
+}
+
+// read the JSON of all rules from their preset slots; needs the JSON buffer locked
+void CAN2WLED::readActions() {
+  strip.waitForBus();   // accessing the file system can disturb the LED output on single core chips
+  for (uint8_t i = 0; i < ruleCount; i++) {
+    CanRule &rule = rules[i];
+    p_free(rule.action);
+    rule.action = nullptr;
+    if (rule.watched == NOT_WATCHED) continue;
+    if (!readObjectFromFileUsingId(getPresetsFileName(), rule.preset, pDoc) || pDoc->overflowed()) {
+      DEBUG_PRINTF_P(PSTR("CAN2WLED: rule %u: cannot read preset %u\n"), i + 1U, (unsigned)rule.preset);
+      continue;
+    }
+    JsonObject slot = pDoc->as<JsonObject>();
+    slot.remove("n");    // name and quick load label are only for the preset list
+    slot.remove("ql");
+    const size_t length = measureJson(slot);
+    if (slot.size() == 0 || length > CAN2WLED_MAX_JSON_LEN) {
+      DEBUG_PRINTF_P(PSTR("CAN2WLED: rule %u: preset %u is empty or too long (%u characters)\n"), i + 1U, (unsigned)rule.preset, (unsigned)length);
+      continue;
+    }
+    rule.action = static_cast<char*>(p_malloc(length + 1));
+    if (rule.action) serializeJson(slot, rule.action, length + 1);
+  }
+  actionsTime = presetsModifiedTime;
+  reloadActions = false;
+}
+
+// evaluate all rules with this ID, and apply the JSON of those that now match but did not before; needs the JSON buffer locked
+void CAN2WLED::evaluateRules(uint8_t watched, const uint8_t *data, uint8_t len) {
+  for (uint8_t i = 0; i < ruleCount; i++) {
+    CanRule &rule = rules[i];
+    if (rule.watched != watched) continue;
+    const bool result = rule.matches(data, len);
+    const bool isTriggered = result && !rule.lastResult;
+    rule.lastResult = result;
+    if (!isTriggered || !rule.action) continue;
+    DEBUG_PRINTF_P(PSTR("CAN2WLED: rule %u\n"), i + 1U);
+    // const: ArduinoJson then copies the text; it would modify a char*
+    if (deserializeJson(*pDoc, static_cast<const char*>(rule.action))) continue;
+    deserializeState(pDoc->as<JsonObject>(), CALL_MODE_NO_NOTIFY);   // not sent to other WLED devices
+  }
+}
+
+// evaluate new frames
 void CAN2WLED::loop() {
+  if (!node || !(hasNewFrame() || actionsOutdated())) return;   // only a hint: settings may be saved at this moment
+  if (!requestJSONBufferLock()) return;   // try again in the next pass
+  if (node) {   // from here on, the rules cannot change
+    if (actionsOutdated()) readActions();
+    for (uint8_t i = 0; i < watchedCount; i++) {
+      uint32_t data[2];
+      uint8_t len;
+      if (watchedIds[i].readNew(data, len)) evaluateRules(i, reinterpret_cast<const uint8_t*>(data), len);
+    }
+  }
+  releaseJSONBufferLock();
 }
 
 // Info page: is the controller running?
@@ -245,7 +340,11 @@ bool CAN2WLED::readFromConfig(JsonObject &root) {
   configComplete &= getJsonValue(top["pin"][1], txPin, -1);
   // all rules are replaced: rules that are not sent (removed on the settings page) are gone
   ruleCount = 0;
-  for (auto &rule : rules) rule = CanRule();
+  for (auto &rule : rules) {
+    p_free(rule.action);
+    rule = CanRule();
+  }
+  reloadActions = true;
   JsonVariant ruleData = top["rules"];
   if (ruleData.is<JsonArray>()) {   // cfg.json, JSON API, settings page saved through /json/cfg
     for (JsonObject ruleJson : ruleData.as<JsonArray>()) readRule([&](const char *key) -> JsonVariant { return ruleJson[key]; });

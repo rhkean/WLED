@@ -1,7 +1,9 @@
 # CAN2WLED
 
-Runs a WLED preset when a matching CAN message is received, the same way a button press runs its macro.
-For example, a car's turn signal message can switch the LEDs to an "indicator" preset and back.
+Controls WLED with CAN messages: when a message matches a rule, the usermod applies the JSON stored in a preset slot.
+For example, a car's brake message can switch on a red segment.
+
+> **Work in progress:** the code that runs the rules has not been built or tested on a board yet.
 
 The usermod uses the ESP32's built-in CAN controller (TWAI) in listen-only mode: it never sends a frame or an
 acknowledge, so it cannot disturb the bus it listens to.
@@ -32,7 +34,7 @@ Optional: without them the defaults apply. To override, add the flag to `build_f
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-D CAN2WLED_QUEUE_LEN=n` | 16 | matched presets waiting to be applied |
+| `-D CAN2WLED_MAX_JSON_LEN=n` | 512 | maximum length of a rule's JSON, in characters |
 
 ## Settings
 
@@ -57,7 +59,7 @@ Each rule:
 | Key | Setting |
 |---|---|
 | `n` | name, up to 32 characters (e.g. the CAN message it is for) |
-| `ps` | preset to run; 0 = rule off |
+| `ps` | preset slot (1-250) with the JSON to apply; 0 = rule off |
 | `ex` | extended 29-bit ID (unchecked = standard 11-bit ID); only if extended IDs are allowed |
 | `id` | message ID, hex: up to `7FF` (standard) or `1FFFFFFF` (extended) |
 | `rf` | "RaceChrono Formula": use a formula instead of data mask and data value |
@@ -76,35 +78,44 @@ the rule does not match. A rule with an invalid formula is off, and the settings
 Without a formula, a rule matches a frame when the ID and its format are the same and for every data byte
 `(frame byte AND dm) == (dv AND dm)`. A data byte that the frame does not carry only matches where its mask is 0.
 
-Rules are edge-triggered: cars repeat most messages every 10 to 100 ms, so a rule runs its preset only when a frame
-with its ID changes it from "not matching" to "matching". Frames with other IDs do not change a rule's state.
+Rules are edge-triggered: cars repeat most messages every 10 to 100 ms, so a rule applies its JSON only when a frame
+with its ID changes it from "not matching" to "matching". Frames with other IDs do not change a rule's state. After a
+start and after saving the settings, all rules begin as "not matching".
 
-### Example: turn signal on and off
+### The JSON of a rule
 
-Assume (example values, look up the real ones for your car) the left turn signal is bit 5 of data byte 1 in
+Create a preset with "API command" and enter the JSON there, for example `{"tt":0,"seg":[{"id":8,"on":true}]}`. The usermod
+only uses the preset slot as storage: it applies the JSON like a JSON API call and does not load the preset, so a running
+playlist normally goes on. The JSON is limited to 512 characters (see Build options). Presets saved with "Use current state"
+are usually longer. A rule does nothing if its slot is empty or the JSON is too long; so far only a debug build reports this.
+
+Changes made by rules are not sent to other WLED devices.
+
+### Example: brake light on and off
+
+Assume (example values, look up the real ones for your car) the brake light is bit 5 of the second data byte in
 standard message `3C0`:
 
 | `n` | `ps` | `id` | `dm` | `dv` |
 |---|---|---|---|---|
-| Turn signal left on | 3 | `3C0` | `00 20` | `00 20` |
-| Turn signal left off | 1 | `3C0` | `00 20` | `00 00` |
+| Brake on | 3 | `3C0` | `00 20` | `00 20` |
+| Brake off | 4 | `3C0` | `00 20` | `00 00` |
 
-Preset 3 runs when the bit turns on, preset 1 when it turns off. In `cfg.json`:
+The JSON in slot 3 is applied when the bit turns on, the one in slot 4 when it turns off. In `cfg.json`:
 
 ```json
 "CAN2WLED": {
   "enabled": true, "br": 500000, "pin": [4, 5], "ext": false,
   "rules": [
-    { "n": "Turn signal left on",  "ps": 3, "ex": false, "id": "3C0", "dm": "0020000000000000", "dv": "0020000000000000" },
-    { "n": "Turn signal left off", "ps": 1, "ex": false, "id": "3C0", "dm": "0020000000000000", "dv": "0000000000000000" }
+    { "n": "Brake on",  "ps": 3, "ex": false, "id": "3C0", "rf": false, "dm": "0020000000000000", "dv": "0020000000000000" },
+    { "n": "Brake off", "ps": 4, "ex": false, "id": "3C0", "rf": false, "dm": "0020000000000000", "dv": "0000000000000000" }
   ]
 }
 ```
 
 ## Info page
 
-Shows the bus state (active, warning, passive, bus-off), the number of received frames (only those that pass the
-hardware filter, see Notes), the number of matches lost because the queue was full, and the last preset that was run.
+Shows whether the CAN controller is running, not running (check the pins), or the usermod is disabled.
 
 ## Notes
 
@@ -113,6 +124,8 @@ hardware filter, see Notes), the number of matches lost because the queue was fu
   passes without a rule for its ID is ignored. All frames pass when no rule is active.
 - With both standard and extended IDs in active rules, the hardware filter is off because of a limitation of the ESP32's
   TWAI driver. All frames then reach the ESP32, which may impact performance.
-- Frames are checked in the CAN driver's receive interrupt. While WLED writes to flash (e.g. saving a preset or the
-  configuration), frames can be lost; repeated messages are seen again a few milliseconds later.
-- After bus-off the usermod starts the driver's recovery automatically.
+- The receive interrupt only stores the latest frame of each ID; the rules are evaluated in WLED's main loop. A signal that
+  is shorter than one pass of the loop can be missed, so use this for display only.
+- While WLED writes to flash (e.g. saving a preset or the configuration), frames can be lost; repeated messages are seen
+  again a few milliseconds later.
+- If the messages stop (e.g. the car is switched off), the last state stays.
