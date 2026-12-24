@@ -1,0 +1,313 @@
+# Underglow design: LEDs, CAN signals, effects and relays
+
+Status: 2026-12-23. Paths starting with `docs/temp/` are local and not part of the repo.
+
+Labels: **[decided]** by the user · **[proposed]** by Claude, not confirmed · **[open]** still to decide or measure.
+Unless it says "tested", statements about WLED come from reading the code and were not tried on a board.
+
+## 1. Goal
+
+Messages on the car's CAN bus control WLED: turn signals, brake, reverse, doors. Built for the user's 2022+ BRZ, but to be
+published as open source, so nothing car-specific is fixed in the code.
+
+| Part | Job | Status |
+|---|---|---|
+| `CAN2WLED` usermod | receives messages, evaluates rules, applies JSON; later light sleep | settings + startup committed (`1f55d5c6`, not pushed) |
+| `user_fx` usermod | our own turn signal effects | nothing written |
+| `multi_relay` usermod (exists in WLED) | switches the power of underglow/grille (high-side switch + Bosch relay) and interior (high-side switch) | not tried |
+| Presets | layout (boot preset), looks, and the JSON of the rules | nothing written |
+
+It's for display only: a signal shorter than one pass of `loop()` may be missed; delays under 200 ms don't matter [decided].
+
+## 2. LED layout
+
+The user's own custom board (ESP32-S3) has 8 pins designated for LED outputs; this design uses 6 of them [decided]:
+
+| Output | Normal look | CAN signals |
+|---|---|---|
+| right side strip (underglow) | underglow look | front corner: turn; rear corner: turn; rear corner to strip end: brake; behind the turn segment to strip end: reverse |
+| left side strip (underglow) | same | same, left side |
+| grille ornaments | always the same effect as the underglow | none |
+| right DRL | LEDs 2-12: own effect; LED 1: DemonEye | LEDs 2-12: right turn |
+| left DRL | same | LEDs 2-12: left turn |
+| interior | its own effect | doors, once the message is confirmed |
+
+- **Turn segments: 11 LEDs each** [decided]: 4 underglow corners + 2 DRLs = 6 segments, 66 LEDs; 3 segments (33 LEDs) per side.
+- **DRL turn segment** = LEDs 2-12 counted from 1 = `"start":1, "stop":12` (WLED counts from 0; `stop` is not included).
+- **DemonEye** = LED 1 of each DRL board, `"start":0, "stop":1`: its own segment, changed by an effect or preset, not affected by the
+  underglow setting [decided].
+- **Brake** [decided]: from the start of the rear turn segment to the end of the strip. **Reverse** [decided]: from the end of the rear
+  turn segment to the end of the strip. Same on both sides.
+  Example with a made-up 60 LED strip, numbered from front to rear, turn segments at made-up places:
+
+  | Segment | LEDs (from 0) | start | stop |
+  |---|---|---|---|
+  | underglow | 0-59 | 0 | 60 |
+  | front turn | 5-15 | 5 | 16 |
+  | rear turn | 40-50 | 40 | 51 |
+  | brake | 40-59 | 40 | 60 |
+  | reverse | 51-59 | 51 | 60 |
+
+  The physical rear corner of the car would be near LED 45 (counted from 1), so the rear turn segment wraps around the corner and
+  reverse is on the rear only.
+
+  The right and left strips meet in the center of the rear [decided], so the rear looks like this:
+
+  | State | left corner | center (both strip ends) | right corner |
+  |---|---|---|---|
+  | brake | red | red | red |
+  | reverse | underglow | white | underglow |
+  | brake + reverse | red | white | red |
+  | brake + left turn | amber / black, blinking | red | red |
+
+  While braking, the turn corner alternates between amber and black, not red [decided]. The brake segment goes to the end of the strip
+  so that braking stays visible next to the blinking corner.
+
+- WLED numbers all outputs in one row: add the first LED number of the strip's output to these values.
+- [open] LED count of every strip; start/stop of the underglow corners; which end
+  the data enters; direction of the sweep on each segment (set with the segment's `rev`).
+
+### Segments
+
+The layout preset creates (defines) all of them at boot; the last column says whether they are also switched on then.
+18 in total; ESP32 allows 32 (64 with PSRAM). A higher ID is drawn on top. IDs [proposed]:
+
+| ID | Segment | On at boot? |
+|---|---|---|
+| 0, 1 | underglow right, left | on |
+| 2 | grille | on |
+| 3, 4 | DRL right, left, LEDs 2-12, normal look | on |
+| 5 | interior | [open] |
+| 6, 7 | DemonEye right, left | off |
+| 8, 9 | brake right, left | off |
+| 10, 11, 12 | turn right: DRL, front corner, rear corner | off |
+| 13, 14, 15 | turn left: DRL, front corner, rear corner | off |
+| 16, 17 | reverse right, left | off |
+
+**Priority where segments share LEDs** [decided], high to low: reverse, turn (light phase, then black phase), brake. Brake lies under both;
+turn and reverse don't overlap. So braking while signalling and reversing shows all three. A switched-off segment isn't drawn, so what
+lies below shows through.
+
+## 3. Power and relays
+
+| Part | Power |
+|---|---|
+| DRLs | from the headlight itself [decided] |
+| underglow + grille | together through one Bosch relay, its coil driven by a TPS1HC120-Q1 [decided]; relay 0 [proposed] |
+| interior | its own high-side switch, TPS1HC120-Q1 [decided]; driven like a relay by `multi_relay`: relay 1 [proposed] |
+
+- **Underglow off = underglow strips and grille completely off, including the CAN signals on the corners** [decided]. So only the
+  relay has to switch; segments and rules stay as they are:
+  `{"MultiRelay":{"relay":0,"on":"t"}}` (`"t"` toggles; `true` / `false` switch on / off)
+- DRL turn signals and interior keep working then. DRLs light up only when the headlights power them, so no headlight rule is needed.
+- **Off button:** should only manage the underglow [decided]. WLED's own main switch turns off all LEDs, including DRLs, interior
+  and signals. First version [proposed]: the main switch always stays on; the toggle preset above is used instead (interface or
+  physical button). [open] Can the real power button be redirected by a small usermod of our own? Not examined.
+
+**`multi_relay` usermod**
+- Up to 4 relays (build option `MULTI_RELAY_MAX_RELAYS`, max 8), numbered from 0.
+- Setting `external` on: the relay doesn't follow the main switch and changes only by command (JSON, HTTP, MQTT, button).
+- It reads its part of the normal state JSON, so a preset or rule can switch LEDs and relay together:
+  `{"seg":[{"id":5,"on":true}],"MultiRelay":{"relay":1,"on":true}}`
+- The setting `active-high` is misnamed: ticked, the pin goes LOW for "on" (code: `invert`). For an input that is on when HIGH, like
+  the enable input of the TPS1HC120-Q1, leave it unticked.
+- `external` relays are off at start; the boot preset can switch them on (`setup()` of the usermods runs before the boot preset).
+- WLED's built-in relay has only one pin and follows the main switch: not suitable.
+
+**Data lines:** WLED keeps sending data to strips without power (relay off, headlights off). LEDs can then glow faintly or be damaged;
+best blocked on the board. The low data pins in light sleep (section 9) don't cover this, because WLED is awake.
+
+## 4. Presets and JSON
+
+- Everything is in `presets.json` on the board: slots 1-250. **0 means "no preset"** and can't be used.
+- **Layout preset** [decided]: one preset creates all segments with `start`/`stop`, effect and colour; the signal segments are off. It's
+  set as the boot preset in the LED settings. Segments exist only in memory, so this has to run first.
+- **All other JSON refers to segments by `id` only**, never with `start`/`stop`. Unknown IDs are ignored.
+- `stop` is the LED boundary, not an action. **Never use `"stop":0`:** it deletes the segment. Presets saved the normal way with
+  "Save segment bounds" write `{"stop":0}` for unused slots and can delete the signal segments. For looks: bounds off, "Checked
+  segments only", or a plain command with IDs.
+- Keep the signal and DemonEye segments unselected (`"sel":false`), or changes in the interface affect them too. Master brightness
+  still applies to all LEDs.
+- Without `id`, the position in the list counts. All entries of a list take effect with the same frame; unlisted segments don't change.
+- There's no duration for a preset or segment, only for playlists (`dur`, tenths of a second). WLED runs only one playlist at a time and
+  any preset cancels it, so playlists are **not** suitable for the signals.
+- `"tt":0` = no fade for this one call. Without it, switching on takes the normal transition time.
+
+Example (left side only; LED numbers and effect number 220 are made up):
+
+```json
+{
+  "0": {},
+  "1": {"n":"Layout (boot)", "on":true, "bri":128,
+    "MultiRelay":{"relay":0,"on":true},
+    "seg":[
+      {"id":1,  "start":0,   "stop":120, "on":true,  "fx":28,  "n":"Underglow left"},
+      {"id":4,  "start":121, "stop":132, "on":true,  "fx":2,   "sel":false, "n":"DRL left"},
+      {"id":7,  "start":120, "stop":121, "on":false, "fx":0,   "sel":false, "n":"DemonEye left"},
+      {"id":9, "start":100, "stop":120,  "on":false, "fx":0,   "sel":false, "col":[[255,0,0]],   "n":"Brake left"},
+      {"id":13, "start":121, "stop":132, "on":false, "fx":220, "sel":false, "col":[[255,100,0]], "n":"Turn left DRL"},
+      {"id":14, "start":5,   "stop":16,  "on":false, "fx":220, "sel":false, "col":[[255,100,0]], "n":"Turn left front"},
+      {"id":15, "start":100, "stop":111, "on":false, "fx":220, "sel":false, "col":[[255,100,0]], "n":"Turn left rear"}
+    ]},
+  "2": {"n":"Brake on",  "tt":0, "seg":[{"id":8,"on":true},{"id":9,"on":true}]},
+  "3": {"n":"Brake off", "tt":0, "seg":[{"id":8,"on":false},{"id":9,"on":false}]},
+  "4": {"n":"Turn left", "tt":0, "seg":[{"id":13,"on":true,"o1":"t"},{"id":14,"on":true,"o1":"t"},{"id":15,"on":true,"o1":"t"}]},
+  "5": {"n":"Underglow on/off", "MultiRelay":{"relay":0,"on":"t"}}
+}
+```
+
+This shows the principle only: the real layout has to create all 18 segments in ID order, because WLED adds a new segment at the end
+of its list, whatever `id` says.
+
+## 5. CAN2WLED: rules
+
+**A rule = name, ID (with extended checkbox), equation, preset slot** [decided]. Max. 32 rules.
+
+**Action: JSON from a preset slot** [decided, user idea]. The slot only stores the JSON; it isn't loaded as a preset:
+- It's written and tested in WLED's preset editor. CAN2WLED reads it into memory at startup and applies it with `deserializeState()`,
+  as the infrared code (`ir.cpp`) and the RF433 usermod do.
+- Advantages over running the preset: a playlist isn't cancelled (unless the JSON contains `fx`), no file access per signal, and
+  several rules can act in the same pass.
+- After a preset is edited, the slots must be read again: watch `presetsModifiedTime`.
+- WLED's JSON memory is shared: if it's busy, the rule stays marked and is applied in the next pass.
+- `{"ps":n}` inside the JSON is ignored if n is already the current preset.
+- [open] Maximum length: 256 characters were agreed for JSON inside the rule; does this also apply to slots?
+- No direct segment control in C++ [decided]: JSON lets every rule be customized. (Also, `getSegment()` with an unknown ID returns the main
+  segment, so the wrong LEDs would change.)
+
+**Triggering:** each rule remembers its last result; only the change from false to true applies the JSON. After start or saving settings, it
+begins as false. "Off" needs its own rule, except for turn signals (the effect ends itself).
+
+**One rule looks at one message only** [decided]. "Turn AND headlights" isn't needed, because DRLs without headlight power stay dark anyway.
+
+### Equations
+
+Syntax as in RaceChrono [decided]: https://racechrono.com/support/equations. An equation replaces the data mask and data value. Bytes are
+`A` to `H`, the whole message is `raw`; a result other than 0 is true.
+
+[proposed]
+- Everything from "Basics", "Operators", "Variables and constants" and "Basic functions"; not `device()` and `channel()`.
+- `start()` checks the text and translates it once into a short list of steps; `loop()` only runs the steps.
+- An invalid equation switches off only its own rule, and the page says which one.
+- Message too short for a byte that's used: false. `NaN`: false. Max. 128 characters.
+- Precedence as in C: `G & 4 == 0` means `G & (4 == 0)`; correct is `(G & 4) == 0`.
+
+### Signals for the BRZ
+
+All still to be confirmed in the car. Bytes in the sources count from 0 (byte 4 = `E`).
+
+| Signal | ID | Equation | Source |
+|---|---|---|---|
+| Left turn | 390 | `G & 4` | opendbc; gr86.org (the bit blinks with the lamp) |
+| Right turn | 390 | `G & 8` | same |
+| Brake on / off | 139 | `E & 4` / `(E & 4) == 0` | ft86 gen2 page, opendbc |
+| Reverse on / off | 228 | `C & 1` / `(C & 1) == 0` | ft86 gen2 page only |
+| Door front left / right | 3AC | `E & 1` / `E & 2` (either: `E & 3`) | opendbc, other Subarus |
+| Low / high beam (probably not needed) | 3AC | `H & 2` / `H & 4` | opendbc, other Subarus |
+| Ignition, ACC, dome light | - | - | not found |
+
+Sample IDs: `docs/temp/CAN2WLED/can_ids_ft86_gen2.csv`, downloaded sources in `docs/temp/CAN2WLED/sources/`.
+
+## 6. CAN2WLED: data flow
+
+1. **`start()`** [decided except details]: builds one slot per different ID from the active rules (rules with the same ID share it), sets the
+   hardware filter, translates the equations and starts the controller.
+2. **Interrupt** [decided]: stores only the latest message per watched ID; no queue, no rule evaluation. IDs without a slot are ignored.
+3. **`loop()`** [decided]: makes one copy of each new slot and evaluates all rules with that ID against the same copy, in rule order.
+4. A rule that changes from false to true applies its JSON.
+
+Details [proposed]: a slot holds the ID with its 11/29-bit flag (4 bytes), 8 data bytes, length, "new" flag. The interrupt finds the slot by
+comparing one after the other. A counter per slot, changed before and after writing, tells `loop()` to copy again if the interrupt wrote
+meanwhile (no critical section).
+
+No longer needed: list of waiting presets, queue length option.
+
+### Hardware filter (committed, reviewed by the user)
+
+- The controller drops messages no rule needs. `findBestCanFilter()` picks the best one or two filters for the IDs of all rules.
+- One filter checks a whole 11- or 29-bit ID; two filters check a whole 11-bit ID, but only the upper 16 bits of a 29-bit ID.
+- The driver passes only one ID format: with 11-bit and 29-bit rules together, there's no hardware filter; the page says so.
+- It can only be set while the controller is stopped, so it's set in `start()`.
+- Target: about 75% of unwatched IDs blocked with 8 watched IDs, about 50% with 12, calculated in 50-100 ms. Tested on ESP32 and S3
+  (self-test without a bus): 0 errors, at most 11.3 ms.
+- Explanation and results: `docs/temp/CAN2WLED/filter/can_filter.md`. A learning scan of the bus is only a future idea.
+
+### Settings (committed; rules still in the old form)
+
+`enabled`, `br` bitrate, `pin` [RX, TX], `ext` allow extended IDs, `rules` with `n` name, `ps` preset, `ex` extended, `id`, `dm` data mask,
+`dv` data value. The equation will replace `dm`/`dv`; `ps` becomes the slot number.
+- `ext` off: extended rules are deleted; the page asks first. Usermod disabled: controls greyed out, pins released.
+- The controller only listens, it never sends or acknowledges.
+- `settings.js` is readable; `settings_js.py` minifies it during the build. Maintainers don't have to do anything.
+- Idea for the data structures: profiles for several vehicles (bitrate + rules) [open].
+
+## 7. Turn signal effects (`user_fx` usermod)
+
+`user_fx` is WLED's place for users' own effects: a function per effect, registered with `strip.addEffect(255, ...)`; it then appears in WLED with
+sliders and checkboxes. **Several styles planned: fill (wipe), chase and others** [decided]. Changing the style means setting another effect on
+the turn segments; the CAN rules stay the same.
+
+One run of the effect covers a whole blink [decided, user idea]:
+
+| Phase | What you see |
+|---|---|
+| 1. sweep | the 11 LEDs light up in the style of the effect |
+| 2. dark | whole segment black, still covering the underglow |
+| 3. finished | no new blink: the segment switches itself off and the underglow shows again |
+
+- **Restart:** `"o1":"t"` flips checkbox 1; the effect starts over when it changes. So each blink of the car re-synchronizes it. Necessary, because
+  applying the same preset again doesn't restart an effect, and neither does `on`: a switched-off segment's effect keeps running unseen.
+  `"t"` for `o1` isn't in the WLED docs, only in the code (`json.cpp:308`).
+- **Switching off:** `SEGMENT.on = false` directly (not `setOption()`, which starts a fade). Should apply in the same frame. **Test this first**, together
+  with the restart. Fallback: separate "off" rule.
+- One rule per side: no "off" rule, no black preset, no playlist. The sides are independent, so hazard lights work too.
+- Time base: the start time of this run, not the global clock. The built-in Wipe/Chase use the global clock and don't begin at the first LED.
+- [proposed] Shared code for start, restart, dark phase and switching off; each effect only draws its sweep. Colour from the segment, direction
+  through `rev`; sliders for sweep time, total time and soft edge.
+- Total time = a bit longer than the car's blink cycle [open: measure from the recording]. Example sweep of 0.45 s: 41 ms per LED, about 2 frames.
+- Faster blinking (broken bulb): the restart cuts the dark phase short.
+- The three segments of a side have the same length and start together, so they stay in step.
+- The effect number depends on the build: only the layout preset (or a style preset) should contain it.
+
+## 8. Checks in the car
+
+- Which IDs are on the chosen connector, and how often; confirm the signal table.
+- Do the turn bits blink with the lamp? Length of a blink cycle and of the longest dark phase.
+- Does the bus go silent when parked? After how long, and how often does it wake up?
+
+## 9. Light sleep (later step, part of CAN2WLED) [decided]
+
+Light sleep, data pins low while sleeping, wake by the WUP signal (wake-up pattern) of the CAN bus.
+
+- **Sleep:** stop CAN and LED output, relays off, data pins low and locked (`gpio_hold_en()`), Wi-Fi/Bluetooth off, transceiver to standby, wake
+  on RX low (`gpio_wakeup_enable()`, `esp_sleep_enable_gpio_wakeup()`), `esp_light_sleep_start()`.
+- **Wake:** the reverse. Memory is kept, so no restart. The waking message is lost; the phone has to reconnect.
+- The transceiver needs standby with wake-up over the bus, and its standby pin on a GPIO. The user has already thought of the hardware side.
+- WLED has no light sleep; the `deep_sleep` usermod restarts the board. Automatic light sleep isn't in the framework build (`CONFIG_PM_ENABLE` off).
+- [open] When to sleep. [proposed] After a set time without a CAN message.
+
+## 10. Next steps
+
+1. Equation engine: first version as a separate file with a PC test, for review [proposed].
+2. Final data structures; then slots, `loop()` and JSON from the slots. Source for old code: `docs/temp/CAN2WLED/full_2026-12-23/`.
+3. Settings page: equation and slot instead of mask, value and preset.
+4. Effects: small test of restart and self switch-off on a board, then the first styles.
+5. Move the filter into `CAN2WLED.cpp` without declaring constants twice (use `TWAI_STD_ID_MASK` / `TWAI_EXT_ID_MASK`).
+6. Correct `readme.md` before publishing: it still describes the old full version.
+7. Test in the car. Light sleep.
+
+[open] Pin numbers of the board: LED outputs, CAN RX/TX, the two TPS1HC120-Q1 enable inputs. WLED on the S3 drives 4 LED outputs through RMT and up to 8 more through the parallel (LCD) output, so 6 to 8 outputs fit.
+
+## 11. Dropped
+
+| Idea | Why |
+|---|---|
+| Evaluating rules in the interrupt; queue | equations are too much for it; the latest message is enough |
+| ID mask per rule | confusing, not needed |
+| Two presets per rule, hold time | rule stays simple; the effect does it |
+| Playlists for blinking | only one at a time, any preset cancels it |
+| Black "off" preset and "off" rule for turn signals | the effect has its own dark phase |
+| Running presets from rules; JSON text inside the rule | JSON from a preset slot |
+| Changing segments directly in C++ | not configurable per rule |
+| Rule for DRL with headlights | the headlight powers the DRL |
+| Segments stay lit for CAN signals when underglow is off | user: everything off |
