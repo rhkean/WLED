@@ -48,13 +48,15 @@ jobs:
         fetch-depth: 0
     # The merges build WLED main's code, so use WLED main's Node.js version, not the one of ble-release
     - name: Read WLED main's Node.js version
+      id: nvmrc
       run: |
         git fetch --quiet --no-tags https://github.com/wled/WLED.git main
-        git show FETCH_HEAD:.nvmrc > "$RUNNER_TEMP/nvmrc"
+        version=$(git show FETCH_HEAD:.nvmrc)   # a missing .nvmrc stops the job here (bash -e)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
-        node-version-file: ${{ runner.temp }}/nvmrc
+        node-version: ${{ steps.nvmrc.outputs.version }}
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
