@@ -229,7 +229,7 @@ enum class JsonTarget : uint8_t { // answers to GET /json..., see getJsonTarget(
 JsonTarget getJsonTarget(const String& path);
 void serializeJsonTarget(JsonTarget target, const RequestData& req, JsonVariant root);
 void serveJson(RequestData& req);
-int receiveConfig(char* json, uint8_t lockModule, bool inSameNetwork = true);
+int receiveConfig(char* json, uint8_t lockModule, bool inSameNetwork = true, uint8_t* errorCode = nullptr);
 // AI: end
 size_t buildLiveLeds(uint8_t* buffer, size_t bufSize);
 #ifdef WLED_ENABLE_JSONLIVE

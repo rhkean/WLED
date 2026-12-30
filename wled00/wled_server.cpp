@@ -529,9 +529,10 @@ void initServer()
         serveJsonError(request, 403, ERR_DENIED);
         return;
       }
-      const int status = receiveConfig((char*)(request->_tempObject), JSON_LOCK_SERVER, isRequestFromLocalClient(request));
+      uint8_t errorCode;
+      const int status = receiveConfig((char*)(request->_tempObject), JSON_LOCK_SERVER, isRequestFromLocalClient(request), &errorCode);
       if (status == 503) request->deferResponse();
-      else if (status != 200) serveJsonError(request, status, status == 400 ? ERR_JSON : ERR_DENIED); // 401 means "settings PIN required" (the page asks for it)
+      else if (status != 200) serveJsonError(request, status, errorCode); // 401 + ERR_DENIED means "settings PIN required" (the page asks for it)
       else request->send(200, CONTENT_TYPE_JSON, F("{\"success\":true}"));
       return;
     }

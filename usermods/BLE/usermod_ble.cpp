@@ -619,11 +619,17 @@ void BLEUsermod::receiveState(BleRequestData& req) {
   startMessage(CH_REQUEST, status, std::move(answer));
 }
 
-// POST /json/cfg: the same rules as over HTTP, incl. the settings PIN
+// POST /json/cfg: the same rules and answers as over HTTP, incl. the settings PIN ({"error":n} when refused)
 void BLEUsermod::receiveSettings(BleRequestData& req) {
-  const uint16_t status = req.body ? receiveConfig(req.body, USERMOD_ID_BLE) : ble_proto::STATUS_BAD_REQUEST;
+  uint8_t errorCode = ERR_JSON; // no body: same code as unparseable JSON
+  const uint16_t status = req.body ? receiveConfig(req.body, USERMOD_ID_BLE, true, &errorCode) : ble_proto::STATUS_BAD_REQUEST;
   std::vector<uint8_t> answer;
   if (status == ble_proto::STATUS_OK) answer.assign(success, success + strlen(success));
+  else if (errorCode != ERR_NONE) {
+    char error[16];
+    const int len = snprintf_P(error, sizeof(error), PSTR("{\"error\":%u}"), errorCode); // as serveJsonError() sends it
+    answer.assign(error, error + len);
+  }
   startMessage(CH_REQUEST, status, std::move(answer));
 }
 
