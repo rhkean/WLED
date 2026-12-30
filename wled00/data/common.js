@@ -226,9 +226,12 @@ function lJ(cb, u="/json/cfg") { // load JSON from u, pass parsed object to cb
 	fetch(getURL(u)).then(r => { if (!r.ok) throw r.status; return r.json(); }).then(cb).catch(x => showToast("Loading failed: " + x, true));
 }
 // 401 = the settings PIN has expired (15 minutes): ask for it and send o again with it ("pin" unlocks before the change is applied)
+// 401 with {"error":5} (ERR_LOCKED) = refused by the OTA/WiFi lock: a PIN would not help, so don't ask for one
 function pJ(o, cb, u="/json/cfg") { // POST object o to u, show result, cb(ok, status)
 	fetch(getURL(u), {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(o)})
-	.then(r => {
+	.then(async r => {
+		const err = r.ok ? 0 : (await r.json().catch(() => ({}))).error; // error code from serveJsonError()
+		if (err == 5) { showToast("Locked: unlock OTA on the Security settings page first", true); cb?.(false, r.status); return; }
 		if (r.status == 401 && (o.pin = prompt("Settings PIN required (locked after 15 minutes). Enter PIN to save:"))) return pJ(o, cb, u);
 		delete o.pin;
 		showToast(r.ok ? "Settings saved" : "Save failed: " + r.status, !r.ok); cb?.(r.ok, r.status);
