@@ -102,6 +102,10 @@ jobs:
     - name: Install PlatformIO
       run: pip install -r requirements.txt
 
+    # build_output is cached with the build, and the nightly's file names contain the date: without this,
+    # the firmware files of the last cached run would be uploaded with the new ones
+    - name: Remove firmware files of earlier runs
+      run: rm -rf build_output/release
     - name: Build firmware
       env:
         BUILD_ENV: ${{ matrix.environment }}
