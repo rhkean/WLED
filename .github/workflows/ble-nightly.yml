@@ -8,7 +8,7 @@ name: BLE Nightly
 
 on:
   schedule:
-    - cron: '0 7 * * *' # 07:00 UTC = 2 AM EST / 3 AM EDT
+    - cron: '0 5 * * *' # 05:00 UTC = midnight EST / 1 AM EDT
   workflow_dispatch:
     inputs:
       dry_run:
