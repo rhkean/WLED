@@ -13,7 +13,7 @@ For repository-wide coding and review guidance, see [AGENTS.md](../AGENTS.md), t
 
 ## Setup
 
-- Node.js 20+ (see `.nvmrc`)
+- Node.js 22.12+ (see `.nvmrc`)
 - Install dependencies: `npm ci`
 - PlatformIO (required only for firmware compilation): `pip install -r requirements.txt`
 
@@ -39,7 +39,7 @@ For detailed build timeouts, development workflows, troubleshooting, and validat
 ### Usermod Guidelines
 
    - New custom effects can be added into the user_fx usermod. Read the [user_fx documentation](https://github.com/wled/WLED/blob/main/usermods/user_fx/README.md) for guidance.
-   - Other usermods may be based on the [EXAMPLE usermod](https://github.com/wled/WLED/tree/main/usermods/EXAMPLE). Never edit the example, always create a copy!
+   - Other usermods should preferably be out-of-tree, starting from the [wled-usermod-example](https://github.com/wled/wled-usermod-example) template repository.
    - New usermod IDs can be added into [wled00/const.h](https://github.com/wled/WLED/blob/main/wled00/const.h#L160).
    - To activate a usermod, a custom build configuration should be used. Add the usermod name to `custom_usermods`.
 
